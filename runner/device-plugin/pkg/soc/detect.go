@@ -62,6 +62,7 @@ var socs = []SoC{
 	spacemitK3,
 	spacemitV100,
 	ultrariscDp1000,
+	zhiheA210,
 }
 
 // Detect identifies the SoC from the riscv_hwprobe (mvendorid, marchid, mimpid)
