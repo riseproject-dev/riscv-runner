@@ -196,8 +196,8 @@ EOF
 FROM base-builder AS python-3.14
 
 ARG PYTHON314_VERSION=3.14.10
-ARG PYTHON314_TAG=${PYTHON314_VERSION}-40463735726
-ARG PYTHON314_SHA256=0c40bb09e656c53563a5fbe864704974a66243591cc840dc784c2b32330a14e7 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON314_TAG}
+ARG PYTHON314_TAG=${PYTHON314_VERSION}-47093013573
+ARG PYTHON314_SHA256=d6d71346763bf87f478404ea0b669fe5578d6351f2bbe9766f70e3538c1125f0 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON314_TAG}
 RUN bash -eux -o pipefail <<'EOF'
     if [[ "${OS_VERSION}" == "26.04" ]]; then
         # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
@@ -227,8 +227,8 @@ EOF
 FROM base-builder AS python-3.14t
 
 ARG PYTHON314_VERSION=3.14.10
-ARG PYTHON314_TAG=${PYTHON314_VERSION}-40463735726
-ARG PYTHON314_SHA256=c921c99684872496691096cb5997f0238842ac768e75fd96db060184e6329a58 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON314_TAG}
+ARG PYTHON314_TAG=${PYTHON314_VERSION}-47093013573
+ARG PYTHON314_SHA256=a0e001a99fe400555a8350901c56344e704c18a0477714ddae46bfc64e5e2940 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON314_TAG}
 RUN bash -eux -o pipefail <<'EOF'
     if [[ "${OS_VERSION}" == "26.04" ]]; then
         # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
@@ -258,8 +258,8 @@ EOF
 FROM base-builder AS python-3.15
 
 ARG PYTHON315_VERSION=3.15.2
-ARG PYTHON315_TAG=${PYTHON315_VERSION}-40498088119
-ARG PYTHON315_SHA256=e61f5a478bb87a7ec9d23a15aa4050e825031c5a3288eb23dea7cac8940e42ab # https://github.com/riseproject-dev/python-versions/releases/${PYTHON315_TAG}
+ARG PYTHON315_TAG=${PYTHON315_VERSION}-47092920806
+ARG PYTHON315_SHA256=e4d39c631f4b071e09e364fa04b5b0114bb56d0d9440ffefb1354d3a346c7b28 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON315_TAG}
 RUN bash -eux -o pipefail <<'EOF'
     if [[ "${OS_VERSION}" == "26.04" ]]; then
         # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
@@ -289,8 +289,8 @@ EOF
 FROM base-builder AS python-3.15t
 
 ARG PYTHON315_VERSION=3.15.2
-ARG PYTHON315_TAG=${PYTHON315_VERSION}-40498088119
-ARG PYTHON315_SHA256=774632461a42c46ada3c012054753f2545d6bbd317d808056b72b7697a6bb331 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON315_TAG}
+ARG PYTHON315_TAG=${PYTHON315_VERSION}-47092920806
+ARG PYTHON315_SHA256=a310fd5de14610f81100530e213632a7bc3d47ef481831c6178b51746e0f19f5 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON315_TAG}
 RUN bash -eux -o pipefail <<'EOF'
     if [[ "${OS_VERSION}" == "26.04" ]]; then
         # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
