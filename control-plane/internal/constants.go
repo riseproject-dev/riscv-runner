@@ -121,24 +121,24 @@ func LabelRoutes(cfg Config) []LabelRoute {
 			Image:     cfg.ImageUbuntu24,
 		},
 		{
-			// [ubuntu-24.04-riscv, rva23], entity: RuyiAI-Stack
-			EntityIDs: []int64{RuyiAIOrgID},
-			Labels:    []string{GitHubLabelUbuntu24, GitHubLabelRVA23},
+			// [ubuntu-24.04-riscv-rva23-xlarge], entity: RuyiAI-Stack, riseproject-dev
+			EntityIDs: []int64{RuyiAIOrgID, RiseprojectDevOrgID},
+			Labels:    []string{GitHubLabelUbuntu24RVA23XLarge},
+			Selector:  NodeSelector{Board: BoardSpacemitV100, Provider: ProviderISCAS},
+			Image:     cfg.ImageUbuntu24,
+		},
+		{
+			// [ubuntu-24.04-riscv-rva23], entity: RuyiAI-Stack, riseproject-dev
+			EntityIDs: []int64{RuyiAIOrgID, RiseprojectDevOrgID},
+			Labels:    []string{GitHubLabelUbuntu24RVA23},
 			Selector:  NodeSelector{Board: BoardSpacemitK3, Provider: ProviderISCAS},
 			Image:     cfg.ImageUbuntu24,
 		},
 		{
-			// [ubuntu-24.04-riscv, rvv], entity: RuyiAI-Stack
-			EntityIDs: []int64{RuyiAIOrgID},
-			Labels:    []string{GitHubLabelUbuntu24, GitHubLabelRVV},
+			// [ubuntu-24.04-riscv-rvv], entity: RuyiAI-Stack, riseproject-dev, riseproject-staging
+			EntityIDs: []int64{RuyiAIOrgID, RiseprojectDevOrgID, RiseprojectStagingOrgID},
+			Labels:    []string{GitHubLabelUbuntu24RVV},
 			Selector:  NodeSelector{Board: BoardSpacemitK1, Provider: ProviderISCAS},
-			Image:     cfg.ImageUbuntu24,
-		},
-		{
-			// [ubuntu-24.04-riscv, rvv], entity: Numpy
-			EntityIDs: []int64{NumpyOrgID},
-			Labels:    []string{GitHubLabelUbuntu24, GitHubLabelRVV},
-			Selector:  NodeSelector{Board: BoardSpacemitK1, Provider: ProviderCloudV10x},
 			Image:     cfg.ImageUbuntu24,
 		},
 		{
@@ -146,27 +146,6 @@ func LabelRoutes(cfg Config) []LabelRoute {
 			EntityIDs: []int64{CondaForgeOrgID},
 			Labels:    []string{GitHubLabelUbuntu24, "ur"},
 			Selector:  NodeSelector{Board: BoardUltrariscDp1000, Provider: ProviderOpenKylin},
-			Image:     cfg.ImageUbuntu24,
-		},
-		{
-			// [ubuntu-24.04-riscv-rva23-xlarge], entity: riseproject-dev
-			EntityIDs: []int64{RiseprojectDevOrgID},
-			Labels:    []string{GitHubLabelUbuntu24RVA23XLarge},
-			Selector:  NodeSelector{Board: BoardSpacemitV100, Provider: ProviderISCAS},
-			Image:     cfg.ImageUbuntu24,
-		},
-		{
-			// [ubuntu-24.04-riscv-rva23], entity: riseproject-dev
-			EntityIDs: []int64{RiseprojectDevOrgID},
-			Labels:    []string{GitHubLabelUbuntu24RVA23},
-			Selector:  NodeSelector{Board: BoardSpacemitK3, Provider: ProviderISCAS},
-			Image:     cfg.ImageUbuntu24,
-		},
-		{
-			// [ubuntu-24.04-riscv-rvv], entities: riseproject-dev, riseproject-staging
-			EntityIDs: []int64{RiseprojectDevOrgID, RiseprojectStagingOrgID},
-			Labels:    []string{GitHubLabelUbuntu24RVV},
-			Selector:  NodeSelector{Board: BoardZhiheA210, Provider: ProviderRISE},
 			Image:     cfg.ImageUbuntu24,
 		},
 		// Global fallthrough: every other entities fall through the following cases
@@ -177,8 +156,8 @@ func LabelRoutes(cfg Config) []LabelRoute {
 			Image:    cfg.ImageUbuntu24,
 		},
 		{
-			// [ubuntu-24.04-riscv, rva23]
-			Labels:   []string{GitHubLabelUbuntu24, GitHubLabelRVA23},
+			// [ubuntu-24.04-riscv-rva23]
+			Labels:   []string{GitHubLabelUbuntu24RVA23},
 			Selector: NodeSelector{Board: BoardSpacemitK3, Provider: ProviderRISE},
 			Image:    cfg.ImageUbuntu24,
 		},
