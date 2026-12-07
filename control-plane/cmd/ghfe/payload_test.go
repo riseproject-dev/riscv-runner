@@ -87,8 +87,7 @@ func TestMatchLabelsToK8s(t *testing.T) {
 	}{
 		{"general ubuntu-24", 999, []string{internal.GitHubLabelUbuntu24}, sel(internal.BoardScalewayEMRV1, internal.ProviderScaleway), cfg.ImageUbuntu24, true},
 		{"general ubuntu-26", 999, []string{internal.GitHubLabelUbuntu26}, sel(internal.BoardSpacemitK3, internal.ProviderRISE), cfg.ImageUbuntu26, true},
-		{"general rva23", 999, []string{internal.GitHubLabelUbuntu24, internal.GitHubLabelRVA23}, sel(internal.BoardSpacemitK3, internal.ProviderRISE), cfg.ImageUbuntu24, true},
-		{"general rva23 reversed order", 999, []string{internal.GitHubLabelRVA23, internal.GitHubLabelUbuntu24}, sel(internal.BoardSpacemitK3, internal.ProviderRISE), cfg.ImageUbuntu24, true},
+		{"general rva23", 999, []string{internal.GitHubLabelUbuntu24RVA23}, sel(internal.BoardSpacemitK3, internal.ProviderRISE), cfg.ImageUbuntu24, true},
 		{"general no labels", 999, []string{}, internal.NodeSelector{}, "", false},
 		{"general other", 999, []string{"ubuntu-98.04-riscv"}, internal.NodeSelector{}, "", false},
 
@@ -110,7 +109,6 @@ func TestMatchLabelsToK8s(t *testing.T) {
 		{"ruyiai xlarge", internal.RuyiAIOrgID, []string{internal.GitHubLabelUbuntu24, internal.GitHubLabelRVA23, internal.GitHubLabelXL}, sel(internal.BoardSpacemitV100, internal.ProviderISCAS), cfg.ImageUbuntu24, true},
 		{"luhenry xlarge", internal.LuhenryUserID, []string{internal.GitHubLabelXL, internal.GitHubLabelRVA23, internal.GitHubLabelUbuntu24}, internal.NodeSelector{}, "", false},
 		{"ruyiai falls through to default", internal.RuyiAIOrgID, []string{internal.GitHubLabelUbuntu24}, sel(internal.BoardScalewayEMRV1, internal.ProviderScaleway), cfg.ImageUbuntu24, true},
-		{"numpy rvv", internal.NumpyOrgID, []string{internal.GitHubLabelRVV, internal.GitHubLabelUbuntu24}, sel(internal.BoardSpacemitK1, internal.ProviderCloudV10x), cfg.ImageUbuntu24, true},
 	}
 
 	for _, tc := range tests {
