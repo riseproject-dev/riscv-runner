@@ -219,6 +219,14 @@ class _Concurrency:
         self._sem = threading.Semaphore(jobs)
         self._lock = threading.Lock()
         self._executor = None
+        self.stop = threading.Event()
+        self.stop_reason = None
+
+    def request_stop(self, reason):
+        with self._lock:
+            if not self.stop.is_set():
+                self.stop_reason = reason
+                self.stop.set()
 
     def bind(self, executor):
         self._executor = executor
@@ -230,7 +238,8 @@ class _Concurrency:
         self._sem.release()
 
     def yield_slot(self):
-        with self._lock:
+        # submit() spawns threads under _shutdown_lock; without it both can spawn one at once.
+        with self._lock, self._executor._shutdown_lock:
             self._executor._max_workers += 1
             self._executor._adjust_thread_count()
         self._sem.release()
@@ -257,6 +266,16 @@ def yield_concurrency_slot():
         yield
     finally:
         ctx.resume_slot()
+
+
+class StopRequested(Exception):
+    """A failure under --stop-on-failure or a Ctrl-C; this runner should back out."""
+
+
+def raise_if_stop_requested():
+    ctx = getattr(_concurrency_local, "ctx", None)
+    if ctx is not None and ctx.stop.is_set():
+        raise StopRequested(ctx.stop_reason)
 
 
 # Installed in main() so all output flows through it
@@ -287,13 +306,19 @@ def _tagged_streams():
     }
 
 
-def _run_parallel(items, fn, jobs, delay):
+_SKIPPED = object()
+
+
+def _run_parallel(items, fn, jobs, delay, stop_on_failure=False):
     """Run `fn(item)` for each item in `items` across a thread pool.
 
     - tags each line of output with the item (via TaggedStream)
     - staggers worker starts by at least `delay` seconds
-    - never halts on per-item failure; logs and continues
-    - 1st Ctrl-C: cancel queued (not-yet-started) futures; in-flight finish
+    - on per-item failure, logs and continues; with `stop_on_failure`, items
+      not yet started are cancelled, items still draining their node uncordon
+      it and stop, and the rest finish
+    - 1st Ctrl-C: cancel queued (not-yet-started) futures; items still draining
+      their node uncordon it and stop; the rest finish
     - 2nd Ctrl-C: warn (1 more to abort)
     - 3rd Ctrl-C: hard exit 130
     """
@@ -311,6 +336,7 @@ def _run_parallel(items, fn, jobs, delay):
 
     throttle = Throttle(delay)
     concurrency = _Concurrency(max(1, jobs))
+    stop = concurrency.stop
 
     def _worker(item):
         import traceback
@@ -323,11 +349,24 @@ def _run_parallel(items, fn, jobs, delay):
             _concurrency_local.ctx = concurrency
             concurrency.acquire()
             try:
+                # The executor can't cancel a worker already parked on the throttle or a slot.
+                if stop.is_set():
+                    return _SKIPPED
                 fn(item)
+            except StopRequested:
+                raise
+            except Exception:
+                # Set before releasing the slot, or the next runner could start unaware.
+                if stop_on_failure:
+                    concurrency.request_stop("another runner failed")
+                raise
             finally:
                 concurrency.release()
                 _concurrency_local.ctx = None
             return None
+        except StopRequested as e:
+            print(f"Stopped: {e}")
+            return _SKIPPED
         except Exception as e:
             print(f"FAILED: {e}\n{traceback.format_exc()}")
             return e
@@ -346,11 +385,17 @@ def _run_parallel(items, fn, jobs, delay):
     sigint_count = 0
     sigint_last_time = 0
     pending = set(futures.keys())
+    stop_announced = False
     while pending:
         try:
             done, pending = concurrent.futures.wait(
                 pending, return_when=concurrent.futures.FIRST_COMPLETED,
             )
+            if stop.is_set() and pending and not stop_announced:
+                stop_announced = True
+                for fut in pending:
+                    fut.cancel()
+                print("\nStopping on failure: no more runners will start; in-flight ones will finish.")
         except KeyboardInterrupt:
             if time.time() > sigint_last_time + 10:
                 # reset sigint_count if it's been more than 10s
@@ -367,10 +412,12 @@ def _run_parallel(items, fn, jobs, delay):
             else:
                 # fut.cancel() returns True only for futures the executor
                 # hasn't started yet; running futures return False and are
-                # left to finish naturally
+                # left to finish naturally, except those still draining their node
+                stop_announced = True
+                concurrency.request_stop("Ctrl-C")
                 cancelled_now = sum(1 for fut in pending if fut.cancel())
                 in_flight = len(pending) - cancelled_now
-                print(f"\nCtrl-C received: cancelled {cancelled_now} queued task(s); {in_flight} in-flight will finish. Press Ctrl-C a few more times to abort (unsafe!).")
+                print(f"\nCtrl-C received: cancelled {cancelled_now} queued task(s); runners still draining will uncordon and stop; others in-flight will finish. Press Ctrl-C a few more times to abort (unsafe!).")
             continue
 
     executor.shutdown(wait=True)
@@ -384,8 +431,10 @@ def _run_parallel(items, fn, jobs, delay):
             continue
         err = fut.exception()
         if err is None:
-            err = fut.result()  # _worker returns the exception or None
-        if err is None:
+            err = fut.result()  # _worker returns the exception, _SKIPPED, or None
+        if err is _SKIPPED:
+            cancelled.append(item)
+        elif err is None:
             succeeded.append(item)
         else:
             failed.append((item, err))
@@ -638,6 +687,9 @@ class BareMetal:
 
 RUNNER_SERVER_TYPE = "EM-RV1-C4M16S128-A"
 
+# The device plugin sets riseproject.dev/board; nothing on the host can tell who provides it.
+RUNNER_NODE_LABELS = {"riseproject.dev/provider": "scaleway"}
+
 RETRY_DELAY = 60
 
 KUBEADM_SCRIPT=r"""
@@ -791,16 +843,31 @@ def cordon_k8s_node(hostname, k8s):
             return []
 
     remaining = _remaining()
-    if not remaining:
-        return
 
     # The node is already cordoned, so no new pods will land here. Yield our
     # active-parallelism slot while we wait so another runner can make progress.
-    with yield_concurrency_slot():
-        while remaining:
-            print(f"  waiting for {len(remaining)} pod(s) to finish on node {hostname}")
-            time.sleep(15)
-            remaining = _remaining()
+    with yield_concurrency_slot() if remaining else contextlib.nullcontext():
+        # Uncordon inside the yielded section: resuming may block until another runner finishes.
+        try:
+            while remaining:
+                raise_if_stop_requested()
+                print(f"  waiting for {len(remaining)} pod(s) to finish on node {hostname}")
+                time.sleep(15)
+                remaining = _remaining()
+            raise_if_stop_requested()
+        except Exception:
+            print(f"  uncordoning node {hostname}")
+            uncordon_k8s_node(hostname, k8s)
+            raise
+
+
+def uncordon_k8s_node(hostname, k8s):
+    core = kubernetes.client.CoreV1Api(api_client=k8s)
+    try:
+        core.patch_node(hostname, {"spec": {"unschedulable": False}})
+    except kubernetes.client.ApiException as e:
+        if e.status != 404:
+            raise
 
 
 def delete_k8s_node(hostname, k8s):
@@ -826,6 +893,10 @@ def wait_k8s_node(hostname, k8s):
                 raise
             print(f"  node {hostname} not available yet!")
             time.sleep(15)
+
+    # The kubelet re-creates the Node object on every join, dropping labels set by hand.
+    core.patch_node(hostname, {"metadata": {"labels": RUNNER_NODE_LABELS}})
+    print(f"  node {hostname} labelled {', '.join(f'{k}={v}' for k, v in RUNNER_NODE_LABELS.items())}")
 
     deadline = time.time() + 600
     while time.time() < deadline:
@@ -921,7 +992,7 @@ def cmd_runner_create(args):
 
         print(f"Server {runner} provisioned")
 
-    return _run_parallel(runners, _do_runner_create, jobs=args.jobs, delay=args.delay)
+    return _run_parallel(runners, _do_runner_create, jobs=args.jobs, delay=args.delay, stop_on_failure=args.stop_on_failure)
 
 
 def cmd_runner_reinstall(args):
@@ -1003,7 +1074,7 @@ def cmd_runner_reinstall(args):
 
         print(f"Server {runner} provisioned")
 
-    return _run_parallel(args.runners, _do_runner_reinstall, jobs=args.jobs, delay=args.delay)
+    return _run_parallel(args.runners, _do_runner_reinstall, jobs=args.jobs, delay=args.delay, stop_on_failure=args.stop_on_failure)
 
 
 def setup_runner_ansible(runner_name):
@@ -1126,7 +1197,7 @@ def cmd_runner_setup(args):
 
         print(f"Server {runner} provisioned")
 
-    return _run_parallel(args.runners, _do_runner_setup, jobs=args.jobs, delay=args.delay)
+    return _run_parallel(args.runners, _do_runner_setup, jobs=args.jobs, delay=args.delay, stop_on_failure=args.stop_on_failure)
 
 
 def cmd_runner_reboot(args):
@@ -1171,7 +1242,7 @@ def cmd_runner_reboot(args):
 
         print(f"Server {runner} rebooted")
 
-    return _run_parallel(args.runners, _do_runner_reboot, jobs=args.jobs, delay=args.delay)
+    return _run_parallel(args.runners, _do_runner_reboot, jobs=args.jobs, delay=args.delay, stop_on_failure=args.stop_on_failure)
 
 
 def cmd_runner_list(args):
@@ -1223,7 +1294,7 @@ def cmd_runner_delete(args):
         server.delete()
         print(f"Server {runner} deleted")
 
-    return _run_parallel(args.runners, _do_runner_delete, jobs=args.jobs, delay=args.delay)
+    return _run_parallel(args.runners, _do_runner_delete, jobs=args.jobs, delay=args.delay, stop_on_failure=args.stop_on_failure)
 
 
 # =============================================================================
@@ -1501,6 +1572,7 @@ def cmd_control_plane_create(args):
 def _add_parallel_args(subparser):
     subparser.add_argument("-j", "--jobs", type=int, default=4, help="Max concurrent runner operations (default: 4)")
     subparser.add_argument("--delay", type=float, default=3.0, help="Min seconds between successive task starts (default: 3)")
+    subparser.add_argument("--stop-on-failure", action="store_true", help="Start no more runners once one fails; in-flight runners finish")
 
 
 def main():
