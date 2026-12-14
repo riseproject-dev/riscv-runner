@@ -911,7 +911,7 @@ def cmd_runner_create(args):
         print(f"Server IP: {ip}")
 
         ssh = ssh_connect(host=ip, user="ubuntu")
-        setup_runner_ansible(runner, ip)
+        setup_runner_ansible(runner)
         setup_runner_kubeadm(ssh, cp_public_ip)
         ssh.run("sudo reboot now", **_tagged_streams())
         time.sleep(15)
@@ -993,7 +993,7 @@ def cmd_runner_reinstall(args):
         print(f"Public IP: {ip}")
 
         ssh = ssh_connect(host=ip, user="ubuntu")
-        setup_runner_ansible(runner, ip)
+        setup_runner_ansible(runner)
         setup_runner_kubeadm(ssh, cp_public_ip)
         ssh.run("sudo reboot now", **_tagged_streams())
         time.sleep(15)
@@ -1006,14 +1006,14 @@ def cmd_runner_reinstall(args):
     return _run_parallel(args.runners, _do_runner_reinstall, jobs=args.jobs, delay=args.delay)
 
 
-def setup_runner_ansible(runner_name, runner_ip):
+def setup_runner_ansible(runner_name):
     cockpit_metrics_ds = get_or_create_cockpit_metrics_data_source()
     cockpit_metrics_token = create_cockpit_metrics_push_token(f"{runner_name}-metrics-token")
     github_probe_token = get_github_probe_token()
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ansible_bin = os.path.join(repo_root, ".venv", "bin", "ansible-playbook")
-    playbook_path = os.path.join(repo_root, "runner", "ansible", "site.yml")
+    ansible_dir = os.path.join(repo_root, "runner", "ansible")
 
     extra_vars = {
         "cockpit_metrics_push_url": cockpit_metrics_ds.url,
@@ -1029,17 +1029,27 @@ def setup_runner_ansible(runner_name, runner_ip):
 
     cmd = [
         ansible_bin,
-        "-i", f"{runner_ip},",
-        "-u", "ubuntu",
-        "--private-key", os.path.expanduser("~/.ssh/id_scw"),
+        "-i", os.path.join("inventory", "scw.py"),
+        "--limit", runner_name,
         "-e", f"@{extra_vars_file}",
-        playbook_path,
+        "scaleway.yml",
     ]
 
     env = os.environ.copy()
     env["ANSIBLE_HOST_KEY_CHECKING"] = "False"
+    if sys.stdout.isatty():
+        # Output goes through a pipe, so ansible would otherwise drop colors.
+        env["ANSIBLE_FORCE_COLOR"] = "1"
     try:
-        subprocess.run(cmd, check=True, env=env)
+        # cwd makes ansible-playbook pick up runner/ansible/ansible.cfg.
+        # Re-printing each line from this worker thread prefixes it with the runner's tag.
+        with subprocess.Popen(cmd, env=env, cwd=ansible_dir, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, bufsize=1) as proc:
+            for line in proc.stdout:
+                sys.stdout.write(line)
+            sys.stdout.flush()
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, cmd)
     finally:
         if os.path.exists(extra_vars_file):
             os.remove(extra_vars_file)
@@ -1106,7 +1116,7 @@ def cmd_runner_setup(args):
         print(f"Public IP: {ip}")
 
         ssh = ssh_connect(host=ip, user="ubuntu")
-        setup_runner_ansible(runner, ip)
+        setup_runner_ansible(runner)
         setup_runner_kubeadm(ssh, cp_public_ip)
         ssh.run("sudo reboot now", **_tagged_streams())
         time.sleep(15)
