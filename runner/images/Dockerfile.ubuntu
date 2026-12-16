@@ -567,7 +567,7 @@ FROM scratch AS pipx
 
 ARG PIPX_VERSION=1.16.7
 ARG PIPX_CHECKSUM=sha256:302633d0061e0ab4269257501cbe1338cde5f00f22f121543706624aada0145e # https://github.com/pypa/pipx/releases/${PIPX_VERSION}
-ADD --link --checksum=${PIPX_CHECKSUM} https://github.com/pypa/pipx/releases/download/${PIPX_VERSION}/pipx.pyz /tmp/pipx.pyz
+ADD --link --checksum=${PIPX_CHECKSUM} --chmod=+x https://github.com/pypa/pipx/releases/download/${PIPX_VERSION}/pipx.pyz /usr/local/bin/pipx
 
 # Download github-action-runner
 FROM scratch AS github-action-runner
@@ -913,9 +913,9 @@ COPY --link --from=moby --chmod=0777 /usr/local/bin/docker-proxy /usr/local/bin/
 COPY --link --from=docker-init --chmod=0777 /usr/local/bin/docker-init /usr/local/bin/docker-init
 
 # Install pipx
-RUN --mount=type=bind,from=pipx,source=/tmp/pipx.pyz,target=/tmp/pipx.pyz \
-  bash -eux -o pipefail <<'EOF'
-    python3 /tmp/pipx.pyz ensurepath --global
+COPY --link --from=pipx --chmod=0777 /usr/local/bin/pipx  /usr/local/bin/pipx
+RUN bash -eux -o pipefail <<'EOF'
+    pipx ensurepath --global
 EOF
 
 # Fix some specific directories' permissions
