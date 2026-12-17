@@ -58,8 +58,8 @@ SSH_OPTS = [
 ]
 
 SSH_KEY_IDS = [
-    "ba303e6a-25a5-477b-a823-55dc2d1961a4",  # Ludovic Henry
-    "c2e6c553-f1aa-4ca2-b8ec-63289ac24ead",  # Puneetha Ramachandra
+    "0df6ce4c-1ea9-4997-89aa-a7f334e2c69d",  # Ludovic Henry
+    "88b1b9bc-6f56-4ad6-b75b-da47f8f4d5d9",  # Puneetha Ramachandra
 ]
 
 
