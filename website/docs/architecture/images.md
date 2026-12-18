@@ -18,7 +18,7 @@ The runner image is a multi-stage build based on Ubuntu. `Dockerfile.ubuntu` is 
 
 ### GitHub Actions Runner
 
-The [GitHub Actions Runner for RISC-V](https://github.com/Cloud-V-10xE/github-runner-riscv), built with .NET 8. This is the process that registers with GitHub, receives the job, and executes workflow steps. The JIT runner config is passed in via the `RUNNER_JITCONFIG` environment variable; the scheduler obtains it from the GitHub API at pod creation time.
+The [GitHub Actions Runner for RISC-V](https://github.com/riseproject-dev/github-actions-runner). This is the process that registers with GitHub, receives the job, and executes workflow steps. The JIT runner config is passed in via the `RUNNER_JITCONFIG` environment variable; the scheduler obtains it from the GitHub API at pod creation time.
 
 ### Pre-installed software
 

@@ -572,9 +572,10 @@ ADD --link --checksum=${PIPX_CHECKSUM} --chmod=+x https://github.com/pypa/pipx/r
 # Download github-action-runner
 FROM scratch AS github-action-runner
 
-ARG RUNNER_VERSION=2.338.2
-ARG RUNNER_CHECKSUM=sha256:be8634c13520070ae774d0190795cea69e759dc3b22f9ea551d7db462767c6b1 # https://github.com/Cloud-V-10xE/github-runner-riscv/releases/tag/${RUNNER_VERSION}-riscv64-net8
-ADD --link --checksum=${RUNNER_CHECKSUM} --unpack=true https://github.com/Cloud-V-10xE/github-runner-riscv/releases/download/v${RUNNER_VERSION}-riscv64-net8/actions-runner-linux-riscv64-${RUNNER_VERSION}.tar.gz /home/runner/actions-runner/cached/${RUNNER_VERSION}
+ARG RUNNER_VERSION=2.339.1
+ARG RUNNER_RELEASE_TAG=v${RUNNER_VERSION}-riscv64-20261218202416
+ARG RUNNER_CHECKSUM=sha256:0b3b66c08d81dd15ef670822bc8fd77cf3aa704c061534b6ef525da1257002f0 # https://github.com/riseproject-dev/github-actions-runner/releases/tag/${RUNNER_RELEASE_TAG}
+ADD --link --checksum=${RUNNER_CHECKSUM} --unpack=true https://github.com/riseproject-dev/github-actions-runner/releases/download/${RUNNER_RELEASE_TAG}/actions-runner-linux-riscv64-${RUNNER_VERSION}.tar.gz /home/runner/actions-runner/cached/${RUNNER_VERSION}
 
 ##########################################
 # Build final image
@@ -587,7 +588,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache
 ENV RUNNER_OS=Linux
 ENV RUNNER_ARCH=RISCV64
-ARG RUNNER_VERSION=2.338.2
+ARG RUNNER_VERSION=2.339.1
 ENV RUNNER_VERSION=${RUNNER_VERSION}
 
 RUN bash -eux -o pipefail <<'EOF'
@@ -936,7 +937,7 @@ WORKDIR /home/runner
 USER runner
 
 # Setup GitHub runner
-ARG RUNNER_VERSION=2.338.2
+ARG RUNNER_VERSION=2.339.1
 COPY --link --from=github-action-runner --chown=1001:1001 --chmod=0777 /home/runner/actions-runner/cached/${RUNNER_VERSION} /home/runner/actions-runner/cached/${RUNNER_VERSION}
 RUN bash -eux -o pipefail <<'EOF'
     # Install dependencies for the runner (if any)

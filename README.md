@@ -58,7 +58,7 @@ Full reference: [Architecture — Webhook Handler](https://riscv-runners.risepro
 
 ### `images/`
 
-Single unified runner image based on Ubuntu, built for `linux/riscv64`. Includes the [GitHub Actions Runner for RISC-V](https://github.com/Cloud-V-10xE/github-runner-riscv) (.NET 8), the standard set of language runtimes and CI tools, and a Docker-in-Docker daemon. Pinned tool versions live in [`runner/images/versions-map.json`](runner/images/versions-map.json) and are weekly-refreshed against [`actions/runner-images`](https://github.com/actions/runner-images).
+Single unified runner image based on Ubuntu, built for `linux/riscv64`. Includes the [GitHub Actions Runner for RISC-V](https://github.com/riseproject-dev/github-actions-runner), the standard set of language runtimes and CI tools, and a Docker-in-Docker daemon. Pinned tool versions live in [`runner/images/versions-map.json`](runner/images/versions-map.json) and are weekly-refreshed against [`actions/runner-images`](https://github.com/actions/runner-images).
 
 Full reference: [Architecture — Container Images](https://riscv-runners.riseproject.dev/docs/architecture/images).
 
