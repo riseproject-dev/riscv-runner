@@ -40,12 +40,13 @@ ARG OS_VERSION
 # Build Python 3.10
 FROM base-builder AS python-3.10
 
-ARG PYTHON310_VERSION=3.10.22
-ARG PYTHON310_TAG=${PYTHON310_VERSION}-36862634982
-ARG PYTHON310_SHA256=aa94f84817ff3dcb839aaa1460606f42c749f1415a8b928211ad01099be995d3 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON310_TAG}
+ARG PYTHON310_VERSION
+ARG PYTHON310_BUILD
+ARG PYTHON310_TAG=${PYTHON310_VERSION}-${PYTHON310_BUILD}
+ARG PYTHON310_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
+    if [[ -z "${PYTHON310_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
         mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64
         touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64.complete
         exit 0
@@ -71,12 +72,13 @@ EOF
 # Build Python 3.11
 FROM base-builder AS python-3.11
 
-ARG PYTHON311_VERSION=3.11.18
-ARG PYTHON311_TAG=${PYTHON311_VERSION}-40463735725
-ARG PYTHON311_SHA256=c62d02f6f5afaec6511cd837644a2dac93ba49f5a7fa31a525c08fa5652e0cc1 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON311_TAG}
+ARG PYTHON311_VERSION
+ARG PYTHON311_BUILD
+ARG PYTHON311_TAG=${PYTHON311_VERSION}-${PYTHON311_BUILD}
+ARG PYTHON311_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
+    if [[ -z "${PYTHON311_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
         mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64
         touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64.complete
         exit 0
@@ -102,12 +104,13 @@ EOF
 # Build Python 3.12
 FROM base-builder AS python-3.12
 
-ARG PYTHON312_VERSION=3.12.16
-ARG PYTHON312_TAG=${PYTHON312_VERSION}-40498088023
-ARG PYTHON312_SHA256=bbd7c7dc51f963e9507a645482b44a047d7e569c02b788d3361e5a2abfcc8180 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON312_TAG}
+ARG PYTHON312_VERSION
+ARG PYTHON312_BUILD
+ARG PYTHON312_TAG=${PYTHON312_VERSION}-${PYTHON312_BUILD}
+ARG PYTHON312_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
+    if [[ -z "${PYTHON312_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
         mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64
         touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64.complete
         exit 0
@@ -133,12 +136,13 @@ EOF
 # Build Python 3.13
 FROM base-builder AS python-3.13
 
-ARG PYTHON313_VERSION=3.13.18
-ARG PYTHON313_TAG=${PYTHON313_VERSION}-40498088070
-ARG PYTHON313_SHA256=dbf7963bb1a51920c4e893a3e6ded060b21e518d33523ffdea3bea8b1cc2169b # https://github.com/riseproject-dev/python-versions/releases/${PYTHON313_TAG}
+ARG PYTHON313_VERSION
+ARG PYTHON313_BUILD
+ARG PYTHON313_TAG=${PYTHON313_VERSION}-${PYTHON313_BUILD}
+ARG PYTHON313_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
+    if [[ -z "${PYTHON313_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
         mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64
         touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64.complete
         exit 0
@@ -164,14 +168,15 @@ EOF
 # Build Python 3.13 (free threaded)
 FROM base-builder AS python-3.13t
 
-ARG PYTHON313_VERSION=3.13.18
-ARG PYTHON313_TAG=${PYTHON313_VERSION}-40498088070
-ARG PYTHON313_SHA256=f0bea0322e9a63203c1837db41498288dc6d80906a55cb0bb2316460c5219bc6 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON313_TAG}
+ARG PYTHON313_VERSION
+ARG PYTHON313_BUILD
+ARG PYTHON313_TAG=${PYTHON313_VERSION}-${PYTHON313_BUILD}
+ARG PYTHON313T_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64.complete
+    if [[ -z "${PYTHON313T_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
+        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded
+        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded.complete
         exit 0
     fi
 
@@ -180,7 +185,7 @@ RUN bash -eux -o pipefail <<'EOF'
         -o python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
 
     # Verify package integrity
-    echo "${PYTHON313_SHA256}  python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
+    echo "${PYTHON313T_SHA256}  python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
 
     # Unpack tar file
     mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded
@@ -195,12 +200,13 @@ EOF
 # Build Python 3.14
 FROM base-builder AS python-3.14
 
-ARG PYTHON314_VERSION=3.14.10
-ARG PYTHON314_TAG=${PYTHON314_VERSION}-47093013573
-ARG PYTHON314_SHA256=d6d71346763bf87f478404ea0b669fe5578d6351f2bbe9766f70e3538c1125f0 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON314_TAG}
+ARG PYTHON314_VERSION
+ARG PYTHON314_BUILD
+ARG PYTHON314_TAG=${PYTHON314_VERSION}-${PYTHON314_BUILD}
+ARG PYTHON314_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
+    if [[ -z "${PYTHON314_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
         mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64
         touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64.complete
         exit 0
@@ -226,14 +232,15 @@ EOF
 # Build Python 3.14 (free threaded)
 FROM base-builder AS python-3.14t
 
-ARG PYTHON314_VERSION=3.14.10
-ARG PYTHON314_TAG=${PYTHON314_VERSION}-47093013573
-ARG PYTHON314_SHA256=a0e001a99fe400555a8350901c56344e704c18a0477714ddae46bfc64e5e2940 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON314_TAG}
+ARG PYTHON314_VERSION
+ARG PYTHON314_BUILD
+ARG PYTHON314_TAG=${PYTHON314_VERSION}-${PYTHON314_BUILD}
+ARG PYTHON314T_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64.complete
+    if [[ -z "${PYTHON314T_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
+        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded
+        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded.complete
         exit 0
     fi
 
@@ -242,7 +249,7 @@ RUN bash -eux -o pipefail <<'EOF'
         -o python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
 
     # Verify package integrity
-    echo "${PYTHON314_SHA256}  python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
+    echo "${PYTHON314T_SHA256}  python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
 
     # Unpack tar file
     mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded
@@ -257,12 +264,13 @@ EOF
 # Build Python 3.15
 FROM base-builder AS python-3.15
 
-ARG PYTHON315_VERSION=3.15.2
-ARG PYTHON315_TAG=${PYTHON315_VERSION}-47092920806
-ARG PYTHON315_SHA256=e4d39c631f4b071e09e364fa04b5b0114bb56d0d9440ffefb1354d3a346c7b28 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON315_TAG}
+ARG PYTHON315_VERSION
+ARG PYTHON315_BUILD
+ARG PYTHON315_TAG=${PYTHON315_VERSION}-${PYTHON315_BUILD}
+ARG PYTHON315_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
+    if [[ -z "${PYTHON315_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
         mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64
         touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64.complete
         exit 0
@@ -288,14 +296,15 @@ EOF
 # Build Python 3.15 (free threaded)
 FROM base-builder AS python-3.15t
 
-ARG PYTHON315_VERSION=3.15.2
-ARG PYTHON315_TAG=${PYTHON315_VERSION}-47092920806
-ARG PYTHON315_SHA256=a310fd5de14610f81100530e213632a7bc3d47ef481831c6178b51746e0f19f5 # https://github.com/riseproject-dev/python-versions/releases/${PYTHON315_TAG}
+ARG PYTHON315_VERSION
+ARG PYTHON315_BUILD
+ARG PYTHON315_TAG=${PYTHON315_VERSION}-${PYTHON315_BUILD}
+ARG PYTHON315T_SHA256
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ "${OS_VERSION}" == "26.04" ]]; then
-        # FIXME: It's still missing 26.06 python builds at https://github.com/riseproject-dev/python-versions
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64.complete
+    if [[ -z "${PYTHON315T_SHA256}" ]]; then
+        # FIXME: no riseproject-dev/python-versions build for this OS yet
+        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded
+        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded.complete
         exit 0
     fi
 
@@ -304,7 +313,7 @@ RUN bash -eux -o pipefail <<'EOF'
         -o python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
 
     # Verify package integrity
-    echo "${PYTHON315_SHA256}  python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
+    echo "${PYTHON315T_SHA256}  python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
 
     # Unpack tar file
     mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded
@@ -319,8 +328,8 @@ EOF
 # Download Go 1.22
 FROM base-builder AS go-1.22
 
-ARG GO122_VERSION=1.22.12
-ARG GO122_SHA256=f03a084aabc812fdc15b29acd5e1ee18e13b3c80be22aec43990119afcaf4947 # https://go.dev/dl/go1.22.12.linux-riscv64.tar.gz
+ARG GO122_VERSION
+ARG GO122_SHA256
 ADD --link --checksum=sha256:${GO122_SHA256} https://go.dev/dl/go${GO122_VERSION}.linux-riscv64.tar.gz /tmp/go${GO122_VERSION}.linux-riscv64.tar.gz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack and install
@@ -334,8 +343,8 @@ ENV PATH=${RUNNER_TOOL_CACHE}/go/${GO122_VERSION}/riscv64/bin:${PATH}
 # Download Go 1.23
 FROM base-builder AS go-1.23
 
-ARG GO123_VERSION=1.23.12
-ARG GO123_SHA256=5798eda8c167dd620feb54e1bcca1b4cc014a529821d8c01f31d7e17a43cb8ed # https://go.dev/dl/go1.23.12.linux-riscv64.tar.gz
+ARG GO123_VERSION
+ARG GO123_SHA256
 ADD --link --checksum=sha256:${GO123_SHA256} https://go.dev/dl/go${GO123_VERSION}.linux-riscv64.tar.gz /tmp/go${GO123_VERSION}.linux-riscv64.tar.gz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack and install
@@ -349,8 +358,8 @@ ENV PATH=${RUNNER_TOOL_CACHE}/go/${GO123_VERSION}/riscv64/bin:${PATH}
 # Download Go 1.24
 FROM base-builder AS go-1.24
 
-ARG GO124_VERSION=1.24.13
-ARG GO124_SHA256=9a8166261489d3f38c7a568785b7012c123e3561779d282d568a72d58506754f # https://go.dev/dl/go1.24.13.linux-riscv64.tar.gz
+ARG GO124_VERSION
+ARG GO124_SHA256
 ADD --link --checksum=sha256:${GO124_SHA256} https://go.dev/dl/go${GO124_VERSION}.linux-riscv64.tar.gz /tmp/go${GO124_VERSION}.linux-riscv64.tar.gz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack and install
@@ -364,8 +373,8 @@ ENV PATH=${RUNNER_TOOL_CACHE}/go/${GO124_VERSION}/riscv64/bin:${PATH}
 # Download Go 1.25
 FROM base-builder AS go-1.25
 
-ARG GO125_VERSION=1.25.14
-ARG GO125_SHA256=c47a1bd1ca1fef087920c9a5d648af77a90071f5af305b6e4c426a3dea982983 # https://dl.google.com/go/go1.25.14.linux-riscv64.tar.gz.sha256
+ARG GO125_VERSION
+ARG GO125_SHA256
 ADD --link --checksum=sha256:${GO125_SHA256} https://dl.google.com/go/go${GO125_VERSION}.linux-riscv64.tar.gz /tmp/go${GO125_VERSION}.linux-riscv64.tar.gz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack and install
@@ -379,8 +388,8 @@ ENV PATH=${RUNNER_TOOL_CACHE}/go/${GO125_VERSION}/riscv64/bin:${PATH}
 # Download Go 1.26
 FROM base-builder AS go-1.26
 
-ARG GO126_VERSION=1.26.1
-ARG GO126_SHA256=56f8a63ae986c75e91001d65e17648564a10f0d2b18d696d13c91e459da1abd4 # https://go.dev/dl/go1.26.1.linux-riscv64.tar.gz
+ARG GO126_VERSION
+ARG GO126_SHA256
 ADD --link --checksum=sha256:${GO126_SHA256} https://go.dev/dl/go${GO126_VERSION}.linux-riscv64.tar.gz /tmp/go${GO126_VERSION}.linux-riscv64.tar.gz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack and install
@@ -396,7 +405,7 @@ FROM go-1.24 AS moby
 
 WORKDIR /build
 
-ARG MOBY_VERSION=28.0.4
+ARG MOBY_VERSION
 ADD --link --keep-git-dir https://github.com/moby/moby.git#v${MOBY_VERSION} /tmp/moby
 RUN bash -eux -o pipefail <<'EOF'
     cd /tmp/moby
@@ -419,7 +428,7 @@ FROM base-builder AS docker-init
 
 WORKDIR /build
 
-ARG TINI_VERSION=0.19.1
+ARG TINI_VERSION
 ADD --link --keep-git-dir https://github.com/riseproject-dev/tini.git#v${TINI_VERSION} /tmp/tini
 RUN bash -eux -o pipefail <<'EOF'
     cd /tmp/tini
@@ -433,8 +442,8 @@ EOF
 # Download Node.js 20
 FROM base-builder AS node-20
 
-ARG NODE20_VERSION=20.20.2
-ARG NODE20_SHA256=97a1b381eb457a904973cd3fa7999feb4fded5d286f4da08bbd0bf112601b0f4 # https://unofficial-builds.nodejs.org/download/release/v20.20.2/SHASUMS256.txt
+ARG NODE20_VERSION
+ARG NODE20_SHA256
 ADD --link --checksum=sha256:${NODE20_SHA256} https://unofficial-builds.nodejs.org/download/release/v${NODE20_VERSION}/node-v${NODE20_VERSION}-linux-riscv64.tar.xz /tmp/node-v${NODE20_VERSION}-linux-riscv64.tar.xz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack to ${RUNNER_TOOL_CACHE}/node/${NODE20_VERSION}/riscv64
@@ -449,8 +458,8 @@ EOF
 # Download Node.js 22
 FROM base-builder AS node-22
 
-ARG NODE22_VERSION=22.23.5
-ARG NODE22_SHA256=a177812a2eafbcff5ee0795a4e2befdb0dbdd06ddc8f8f106c8cd7e91cc5ee3b # https://unofficial-builds.nodejs.org/download/release/v${NODE22_VERSION}/SHASUMS256.txt
+ARG NODE22_VERSION
+ARG NODE22_SHA256
 ADD --link --checksum=sha256:${NODE22_SHA256} https://unofficial-builds.nodejs.org/download/release/v${NODE22_VERSION}/node-v${NODE22_VERSION}-linux-riscv64.tar.xz /tmp/node-v${NODE22_VERSION}-linux-riscv64.tar.xz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack to ${RUNNER_TOOL_CACHE}/node/${NODE22_VERSION}/riscv64
@@ -465,8 +474,8 @@ EOF
 # Download Node.js 24
 FROM base-builder AS node-24
 
-ARG NODE24_VERSION=24.22.3
-ARG NODE24_SHA256=1171bf8e0522e896ddddb7bc5e616eb24a6d81e682a2c7d5dd0d4150f23f34ca   # https://unofficial-builds.nodejs.org/download/release/v${NODE24_VERSION}/SHASUMS256.txt
+ARG NODE24_VERSION
+ARG NODE24_SHA256
 ADD --link --checksum=sha256:${NODE24_SHA256} https://unofficial-builds.nodejs.org/download/release/v${NODE24_VERSION}/node-v${NODE24_VERSION}-linux-riscv64.tar.xz /tmp/node-v${NODE24_VERSION}-linux-riscv64.tar.xz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack to ${RUNNER_TOOL_CACHE}/node/${NODE24_VERSION}/riscv64
@@ -481,8 +490,8 @@ EOF
 # Download Gradle
 FROM base-builder AS gradle
 
-ARG GRADLE_VERSION=9.9.3
-ARG GRADLE_SHA256=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b # https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip.sha256
+ARG GRADLE_VERSION
+ARG GRADLE_SHA256
 ADD --link --checksum=sha256:${GRADLE_SHA256} https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip /tmp/gradle-${GRADLE_VERSION}-bin.zip
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack to /usr/share
@@ -492,8 +501,8 @@ EOF
 # Download Apache Maven
 FROM base-builder AS maven
 
-ARG MAVEN_VERSION=3.10.2
-ARG MAVEN_SHA256=8ba13121794243e604dbca50439f6ae649ce602675a167129556fd502947b249
+ARG MAVEN_VERSION
+ARG MAVEN_SHA256
 ADD --link --checksum=sha256:${MAVEN_SHA256} https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz /tmp/apache-maven-${MAVEN_VERSION}-bin.tar.gz
 RUN bash -eux -o pipefail <<'EOF'
     # Unpack to /usr/share
@@ -503,8 +512,8 @@ EOF
 # Download Rust
 FROM base-builder AS rust
 
-ARG RUSTUP_VERSION=1.29.3
-ARG RUSTTOOLCHAIN_VERSION=1.100.1
+ARG RUSTUP_VERSION
+ARG RUSTTOOLCHAIN_VERSION
 ENV RUSTUP_HOME=/build/rust/rustup
 ENV CARGO_HOME=/build/rust/cargo
 RUN bash -eux -o pipefail <<'EOF'
@@ -520,15 +529,15 @@ ENV PATH=${RUSTUP_HOME}/bin:${CARGO_HOME}/bin:${PATH}
 # Dockerload docker-compose
 FROM base-builder AS docker-compose
 
-ARG DOCKERCOMPOSE_VERSION=2.38.2
-ARG DOCKERCOMPOSE_SHA256=67c65c4015db38b526b262cee9d98915f8fcb56b42be7926a21a7ec2ec0c3d2c
+ARG DOCKERCOMPOSE_VERSION
+ARG DOCKERCOMPOSE_SHA256
 ADD --link --checksum=sha256:${DOCKERCOMPOSE_SHA256} --chmod=+x https://github.com/docker/compose/releases/download/v${DOCKERCOMPOSE_VERSION}/docker-compose-linux-riscv64 /usr/local/lib/docker/cli-plugins/docker-compose
 
 # Download docker-buildx
 FROM base-builder AS docker-buildx
 
-ARG DOCKERBUILDX_VERSION=0.39.1
-ARG DOCKERBUILDX_SHA256=b0af9b8cf5e8e244ea4049b4ca897c77a0b8b0d78c1b1cd7b8324d451de71ed8 # https://github.com/docker/buildx/releases/v${DOCKERBUILDX_VERSION}
+ARG DOCKERBUILDX_VERSION
+ARG DOCKERBUILDX_SHA256
 ADD --link --checksum=sha256:${DOCKERBUILDX_SHA256} --chmod=+x https://github.com/docker/buildx/releases/download/v${DOCKERBUILDX_VERSION}/buildx-v${DOCKERBUILDX_VERSION}.linux-riscv64 /usr/local/lib/docker/cli-plugins/docker-buildx
 
 # Build kubernetes
@@ -536,7 +545,7 @@ FROM go-1.26 AS kubernetes
 
 WORKDIR /build
 
-ARG KUBECTL_VERSION=1.37.3
+ARG KUBECTL_VERSION
 ADD --link --keep-git-dir https://github.com/kubernetes/kubernetes.git#v${KUBECTL_VERSION} /tmp/kubernetes
 RUN bash -eux -o pipefail <<'EOF'
     cd /tmp/kubernetes
@@ -551,7 +560,7 @@ FROM base-builder AS ninja
 
 WORKDIR /build
 
-ARG NINJA_VERSION=1.13.2
+ARG NINJA_VERSION
 ADD --link --keep-git-dir https://github.com/ninja-build/ninja.git#v${NINJA_VERSION} /tmp/ninja
 RUN bash -eux -o pipefail <<'EOF'
     cd /tmp/ninja
@@ -565,16 +574,17 @@ EOF
 # Download pipx
 FROM scratch AS pipx
 
-ARG PIPX_VERSION=1.16.7
-ARG PIPX_CHECKSUM=sha256:302633d0061e0ab4269257501cbe1338cde5f00f22f121543706624aada0145e # https://github.com/pypa/pipx/releases/${PIPX_VERSION}
+ARG PIPX_VERSION
+ARG PIPX_CHECKSUM
 ADD --link --checksum=${PIPX_CHECKSUM} --chmod=+x https://github.com/pypa/pipx/releases/download/${PIPX_VERSION}/pipx.pyz /usr/local/bin/pipx
 
 # Download github-action-runner
 FROM scratch AS github-action-runner
 
-ARG RUNNER_VERSION=2.339.1
-ARG RUNNER_RELEASE_TAG=v${RUNNER_VERSION}-riscv64-20261218202416
-ARG RUNNER_CHECKSUM=sha256:0b3b66c08d81dd15ef670822bc8fd77cf3aa704c061534b6ef525da1257002f0 # https://github.com/riseproject-dev/github-actions-runner/releases/tag/${RUNNER_RELEASE_TAG}
+ARG RUNNER_VERSION
+ARG RUNNER_BUILD
+ARG RUNNER_RELEASE_TAG=v${RUNNER_VERSION}-riscv64-${RUNNER_BUILD}
+ARG RUNNER_CHECKSUM
 ADD --link --checksum=${RUNNER_CHECKSUM} --unpack=true https://github.com/riseproject-dev/github-actions-runner/releases/download/${RUNNER_RELEASE_TAG}/actions-runner-linux-riscv64-${RUNNER_VERSION}.tar.gz /home/runner/actions-runner/cached/${RUNNER_VERSION}
 
 ##########################################
@@ -588,7 +598,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache
 ENV RUNNER_OS=Linux
 ENV RUNNER_ARCH=RISCV64
-ARG RUNNER_VERSION=2.339.1
+ARG RUNNER_VERSION
 ENV RUNNER_VERSION=${RUNNER_VERSION}
 
 RUN bash -eux -o pipefail <<'EOF'
@@ -824,33 +834,33 @@ RUN bash -eux -o pipefail <<'EOF'
 EOF
 
 # Install Python
-ARG PYTHON310_VERSION=3.10.22
+ARG PYTHON310_VERSION
 COPY --link --from=python-3.10 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}
-ARG PYTHON311_VERSION=3.11.18
+ARG PYTHON311_VERSION
 COPY --link --from=python-3.11 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}
-ARG PYTHON312_VERSION=3.12.16
+ARG PYTHON312_VERSION
 COPY --link --from=python-3.12 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}
-ARG PYTHON313_VERSION=3.13.18
+ARG PYTHON313_VERSION
 COPY --link --from=python-3.13  --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}
 COPY --link --from=python-3.13t --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}
-ARG PYTHON314_VERSION=3.14.10
+ARG PYTHON314_VERSION
 COPY --link --from=python-3.14  --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}
 COPY --link --from=python-3.14t --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}
-ARG PYTHON315_VERSION=3.15.2
+ARG PYTHON315_VERSION
 COPY --link --from=python-3.15  --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}
 COPY --link --from=python-3.15t --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}
 
 # Install Go
-ARG GO122_VERSION=1.22.12
+ARG GO122_VERSION
 COPY --link --from=go-1.22 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/go/${GO122_VERSION} ${RUNNER_TOOL_CACHE}/go/${GO122_VERSION}
 ENV GOROOT_1_22_RISCV64=${RUNNER_TOOL_CACHE}/go/${GO122_VERSION}/riscv64
-ARG GO123_VERSION=1.23.12
+ARG GO123_VERSION
 COPY --link --from=go-1.23 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/go/${GO123_VERSION} ${RUNNER_TOOL_CACHE}/go/${GO123_VERSION}
 ENV GOROOT_1_23_RISCV64=${RUNNER_TOOL_CACHE}/go/${GO123_VERSION}/riscv64
-ARG GO124_VERSION=1.24.13
+ARG GO124_VERSION
 COPY --link --from=go-1.24 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/go/${GO124_VERSION} ${RUNNER_TOOL_CACHE}/go/${GO124_VERSION}
 ENV GOROOT_1_24_RISCV64=${RUNNER_TOOL_CACHE}/go/${GO124_VERSION}/riscv64
-ARG GO125_VERSION=1.25.14
+ARG GO125_VERSION
 COPY --link --from=go-1.25 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/go/${GO125_VERSION} ${RUNNER_TOOL_CACHE}/go/${GO125_VERSION}
 ENV GOROOT_1_25_RISCV64=${RUNNER_TOOL_CACHE}/go/${GO125_VERSION}/riscv64
 
@@ -860,11 +870,11 @@ RUN bash -eux -o pipefail <<'EOF'
 EOF
 
 # Install Node
-ARG NODE20_VERSION=20.20.2
+ARG NODE20_VERSION
 COPY --link --from=node-20 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/node/${NODE20_VERSION} ${RUNNER_TOOL_CACHE}/node/${NODE20_VERSION}
-ARG NODE22_VERSION=22.23.5
+ARG NODE22_VERSION
 COPY --link --from=node-22 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/node/${NODE22_VERSION} ${RUNNER_TOOL_CACHE}/node/${NODE22_VERSION}
-ARG NODE24_VERSION=24.22.3
+ARG NODE24_VERSION
 COPY --link --from=node-24 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/node/${NODE24_VERSION} ${RUNNER_TOOL_CACHE}/node/${NODE24_VERSION}
 
 # Install Java environment variables
@@ -881,7 +891,7 @@ ENV CARGO_HOME=/home/runner/.cargo
 ENV PATH=${RUSTUP_HOME}/bin:${CARGO_HOME}/bin:${PATH}
 
 # Install Gradle
-ARG GRADLE_VERSION=9.9.3
+ARG GRADLE_VERSION
 COPY --link --from=gradle --chmod=0777 /usr/share/gradle-${GRADLE_VERSION} /usr/share/gradle-${GRADLE_VERSION}
 ENV GRADLE_HOME=/usr/share/gradle-${GRADLE_VERSION}
 RUN bash -eux -o pipefail <<'EOF'
@@ -889,7 +899,7 @@ RUN bash -eux -o pipefail <<'EOF'
 EOF
 
 # Install Apache Maven
-ARG MAVEN_VERSION=3.10.2
+ARG MAVEN_VERSION
 COPY --link --from=maven --chmod=0777 /usr/share/apache-maven-${MAVEN_VERSION} /usr/share/apache-maven-${MAVEN_VERSION}
 ENV MAVEN_HOME=/usr/share/apache-maven-${MAVEN_VERSION}
 RUN bash -eux -o pipefail <<'EOF'
@@ -937,7 +947,7 @@ WORKDIR /home/runner
 USER runner
 
 # Setup GitHub runner
-ARG RUNNER_VERSION=2.339.1
+ARG RUNNER_VERSION
 COPY --link --from=github-action-runner --chown=1001:1001 --chmod=0777 /home/runner/actions-runner/cached/${RUNNER_VERSION} /home/runner/actions-runner/cached/${RUNNER_VERSION}
 RUN bash -eux -o pipefail <<'EOF'
     # Install dependencies for the runner (if any)

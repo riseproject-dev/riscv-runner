@@ -28,6 +28,8 @@ jobs:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
       - name: Run update script
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/update-versions.py
 
       - name: Check for changes
@@ -50,9 +52,11 @@ jobs:
           draft: true
           body: |
             Automated weekly update of package versions from
-            [actions/runner-images](https://github.com/actions/runner-images) latest Ubuntu 24.04 release.
+            [actions/runner-images](https://github.com/actions/runner-images) latest Ubuntu 24.04 and 26.04 releases.
 
-            **Note:** SHA256/SHA512 hashes are NOT updated by this PR.
-            They must be updated manually before merging.
+            **Note:** Python build IDs and SHA256 hashes are resolved from
+            riseproject-dev/python-versions, and the GitHub runner version, build
+            and checksum from riseproject-dev/github-actions-runner. All other SHA256/SHA512 hashes
+            are NOT updated by this PR and must be updated manually before merging.
           commit-message: "chore: update package versions from runner-images"
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}

@@ -14,7 +14,23 @@ Each runner pod uses a single unified container image: the GitHub Actions runner
 
 **Dockerfile:** [`Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu).
 
-The runner image is a multi-stage build based on Ubuntu. `Dockerfile.ubuntu` is parameterised by `ARG OS_VERSION`. The build pipeline currently produces Ubuntu 24.04 images; the matrix entry for 26.04 is commented out and will be re-enabled when RVA23 hardware lands.
+The runner image is a multi-stage build based on Ubuntu. `Dockerfile.ubuntu` holds no versions: every tool version and checksum is a build arg supplied by [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl). The build pipeline produces Ubuntu 24.04 and 26.04 images.
+
+### Versions and build args
+
+`docker-bake.hcl` defines one target per Ubuntu release (`ubuntu-24-04`, `ubuntu-26-04`). Each target's args are `COMMON_ARGS` (Go, Node.js, Gradle, Maven, Rust, Docker tooling, the GitHub runner) merged with that release's entry in `OS_ARGS` (Python, whose tarballs are built per Ubuntu release), plus `OS_VERSION`. A key in `OS_ARGS` overrides the same key in `COMMON_ARGS`.
+
+When a Python build does not exist yet for a release, leave its `*_SHA256` empty: the Dockerfile then installs an empty placeholder in the tool cache instead of downloading.
+
+```sh
+cd runner/images
+docker buildx bake --print ubuntu-26-04       # inspect resolved args
+docker buildx bake ubuntu-24-04               # build one image
+TAG=dev docker buildx bake                    # build both, tagged :dev
+docker buildx bake ubuntu-24-04 --set ubuntu-24-04.args.GO124_VERSION=1.24.14
+```
+
+CI runs the same targets through `docker/bake-action`, overriding `REGISTRY` and `TAG`.
 
 ### GitHub Actions Runner
 
@@ -63,7 +79,7 @@ A single `build-runner` matrix job builds the runner image. Currently only `ubun
 
 ### Version sync
 
-[`scripts/update-versions.py`](https://github.com/riseproject-dev/riscv-runner/blob/main/scripts/update-versions.py) fetches the latest `actions/runner-images` release tagged `ubuntu24/*`, downloads its `internal.ubuntu24.json` manifest, walks `runner/images/versions-map.json`, and updates the matching `ARG …_VERSION=` lines in the referenced Dockerfiles. It does not update SHA256/SHA512 hashes; those must be edited manually before merging.
+[`scripts/update-versions.py`](https://github.com/riseproject-dev/riscv-runner/blob/main/scripts/update-versions.py) fetches the latest `actions/runner-images` release for each Ubuntu version (`ubuntu24/*`, `ubuntu26/*`), downloads its `internal.ubuntuNN.json` manifest, walks `runner/images/versions-map.json`, and updates the matching values in `docker-bake.hcl`. Entries marked `"per_os": true` are written to each release's `OS_ARGS` block from that release's manifest; the others go to `COMMON_ARGS` from the 24.04 manifest. For Python, `*_BUILD` and `*_SHA256` are taken from the newest [riseproject-dev/python-versions](https://github.com/riseproject-dev/python-versions/releases) release tagged `<VERSION>-<BUILD>` that has a tarball for that Ubuntu release; if none exists, the entry is left unchanged. `RUNNER_VERSION`, `RUNNER_BUILD` and `RUNNER_CHECKSUM` come from the latest [riseproject-dev/github-actions-runner](https://github.com/riseproject-dev/github-actions-runner/releases) release tagged `v<VERSION>-riscv64-<BUILD>`. Other SHA256/SHA512 hashes are not updated; those must be edited manually before merging.
 
 The weekly workflow [`update-images-versions-map.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/update-images-versions-map.yml) runs the script every Monday at 00:00 UTC and opens a draft PR if anything changes.
 
@@ -92,7 +108,8 @@ ghcr.io/riseproject-dev/riscv-runner
 |------|------|
 | [`Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu) | Runner image (multi-stage: tools, language runtimes, container tooling) |
 | [`riscv-runner-entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/riscv-runner-entrypoint.sh) | PID-1 entrypoint, exec's `run.sh --jitconfig "$RUNNER_JITCONFIG"` |
-| [`versions-map.json`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/versions-map.json) | Pinned versions for all bundled tools and runtimes |
+| [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) | Build targets and pinned versions/checksums for all bundled tools and runtimes |
+| [`versions-map.json`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/versions-map.json) | Mapping from bake args to `actions/runner-images` manifest entries |
 | [`.github/workflows/deploy-runner.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/deploy-runner.yml) | Build, staging deploy, prod deploy |
 | [`.github/workflows/update-images-versions-map.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/update-images-versions-map.yml) | Weekly version sync |
 | [`scripts/update-versions.py`](https://github.com/riseproject-dev/riscv-runner/blob/main/scripts/update-versions.py) | Version sync script |

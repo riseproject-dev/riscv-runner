@@ -8,7 +8,8 @@ For the full image inventory (every preinstalled tool with its version), the bui
 
 ```
 runner/images/
-├── Dockerfile.ubuntu              Runner image (multi-stage, parameterised by OS_VERSION)
+├── Dockerfile.ubuntu              Runner image (multi-stage, all versions passed as build args)
+├── docker-bake.hcl                Build targets per Ubuntu release and every pinned version/checksum
 ├── Dockerfile.kube-proxy          Multi-architecture Kubernetes kube-proxy image
 ├── Dockerfile.pause               Multi-architecture Kubernetes pause image
 └── riscv-runner-entrypoint.sh     PID-1 entrypoint, exec's run.sh --jitconfig "$RUNNER_JITCONFIG"
@@ -16,21 +17,21 @@ runner/images/
 
 Companion files outside `runner/images/`:
 
-- [`../../runner/images/versions-map.json`](versions-map.json) — mapping from Dockerfile ARGs to upstream version sources (maintained by `update-versions.py`).
-- [`../../scripts/update-versions.py`](../../scripts/update-versions.py) — refreshes `versions-map.json` and the matching `ARG …_VERSION=` lines from the latest `actions/runner-images` release.
-- [`../../.github/workflows/deploy-runner.yml`](../../.github/workflows/deploy-runner.yml) — build, staging deploy, prod deploy.
-- [`../../.github/workflows/update-images-versions-map.yml`](../../.github/workflows/update-images-versions-map.yml) — weekly version sync.
+- [`versions-map.json`](versions-map.json): mapping from bake args to upstream version sources.
+- [`../../scripts/update-versions.py`](../../scripts/update-versions.py): refreshes the values in `docker-bake.hcl` from the latest `actions/runner-images` releases.
+- [`../../.github/workflows/deploy-runner.yml`](../../.github/workflows/deploy-runner.yml): build, staging deploy, prod deploy.
+- [`../../.github/workflows/update-images-versions-map.yml`](../../.github/workflows/update-images-versions-map.yml): weekly version sync.
 
 ## Build locally
 
 ```sh
-docker buildx build \
-  --platform linux/riscv64 \
-  --file Dockerfile.ubuntu \
-  --build-arg OS_VERSION=24.04 \
-  --tag ghcr.io/riseproject-dev/riscv-runner/runner/ubuntu-24.04:local \
-  .
+docker buildx bake ubuntu-24-04                # or ubuntu-26-04; no target builds both
+docker buildx bake --print ubuntu-26-04        # show the resolved build args
+TAG=dev docker buildx bake                     # override the :local tag
+docker buildx bake ubuntu-24-04 --set ubuntu-24-04.args.GO124_VERSION=1.24.14
 ```
+
+Args for each target are `COMMON_ARGS` merged with that release's `OS_ARGS` entry (Python tarballs are built per Ubuntu release). An empty Python `*_SHA256` means no build exists for that release yet; the Dockerfile installs an empty placeholder instead.
 
 Best run on a RISC-V host so no emulation is involved. On x86_64, `binfmt_misc` with QEMU will let the build complete, slowly.
 
@@ -62,21 +63,21 @@ docker buildx build \
 python3 ../scripts/update-versions.py
 ```
 
-Reads the latest `ubuntu24/*` release of `actions/runner-images`, walks `versions-map.json`, and rewrites the matching `ARG …_VERSION=` lines in `Dockerfile.ubuntu`. SHA256/SHA512 hashes are not updated automatically and must be edited by hand before merging.
+Reads the latest `ubuntu24/*` and `ubuntu26/*` releases of `actions/runner-images`, walks `versions-map.json`, and rewrites the matching values in `docker-bake.hcl`. For Python, `*_BUILD` and `*_SHA256` come from the newest matching [riseproject-dev/python-versions](https://github.com/riseproject-dev/python-versions/releases) release (tag `<VERSION>-<BUILD>`); a version with no build for that Ubuntu release is left unchanged. `RUNNER_VERSION`, `RUNNER_BUILD` and `RUNNER_CHECKSUM` come from the latest [riseproject-dev/github-actions-runner](https://github.com/riseproject-dev/github-actions-runner/releases) release (tag `v<VERSION>-riscv64-<BUILD>`). Other SHA256/SHA512 hashes are not updated automatically and must be edited by hand before merging. Set `GITHUB_TOKEN` to avoid API rate limits.
 
 The weekly workflow runs the same script and opens a draft PR if anything changes.
 
 ## Adding a new entry to `versions-map.json`
 
-Each entry maps a Dockerfile ARG name to a field in the upstream runner-images manifest:
+Each entry maps a bake arg name to a field in the upstream runner-images manifest:
 
 ```json
 {
   "arg": "PYTHON312_VERSION",
   "json_tool": "Cached Tools/Python",
   "match_prefix": "3.12",
-  "dockerfile": "runner/images/Dockerfile.ubuntu"
+  "per_os": true
 }
 ```
 
-`json_tool` is the path through the manifest tree; `match_prefix` filters list-valued entries (e.g. Python's multiple installed versions). `dockerfile` is the path from the repository root.
+`json_tool` is the path through the manifest tree; `match_prefix` filters list-valued entries (e.g. Python's multiple installed versions). With `per_os`, the value is written to every `OS_ARGS` block from that release's manifest; without it, to `COMMON_ARGS` from the 24.04 manifest. `python_build` (and `freethreaded`) also resolve `*_BUILD`, `*_SHA256` (and `*T_SHA256`) from riseproject-dev/python-versions. A new arg must also be added to `docker-bake.hcl` and declared with `ARG` in `Dockerfile.ubuntu`.

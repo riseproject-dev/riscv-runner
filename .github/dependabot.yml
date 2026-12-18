@@ -47,7 +47,7 @@ updates:
 
   # runner/images is left out: its only base image is FROM ubuntu:${OS_VERSION},
   # and Dependabot cannot parse a tag coming from an ARG. The remaining versions
-  # there are ARGs maintained by update-images-versions-map.yml.
+  # live in docker-bake.hcl, maintained by update-images-versions-map.yml.
   - package-ecosystem: "gomod"
     directory: "/runner/device-plugin"
     patterns: ["*"]

@@ -132,13 +132,11 @@ Both apps share `GHAPP_WEBHOOK_SECRET`. Each app has its own RSA private key (`G
 For experimenting with the runner image without going through CI:
 
 ```sh
-docker buildx build \
-  --platform linux/riscv64 \
-  --file runner/images/Dockerfile.ubuntu \
-  --build-arg OS_VERSION=24.04 \
-  --tag ghcr.io/riseproject-dev/riscv-runner/runner/ubuntu-24.04:local \
-  runner/images
+cd runner/images
+docker buildx bake ubuntu-24-04
 ```
+
+Use `ubuntu-26-04` for the 26.04 image, or no target to build both. See the [images architecture page](../architecture/images#versions-and-build-args) for how pinned versions are passed in.
 
 Best run on a RISC-V host so no emulation is involved. On x86_64, `binfmt_misc` with QEMU will let the build complete, slowly.
 

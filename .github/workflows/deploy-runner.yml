@@ -45,8 +45,10 @@ jobs:
         include:
         - os: ubuntu
           os-version: "24.04"
+          bake-target: ubuntu-24-04
         - os: ubuntu
           os-version: "26.04"
+          bake-target: ubuntu-26-04
       fail-fast: false
     runs-on: ubuntu-latest
     needs: [setup]
@@ -79,22 +81,21 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
 
       - name: Build ${{ matrix.os }}-${{ matrix.os-version }} runner image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
           SOURCE_DATE_EPOCH: 0 # No timestamps in layers
         with:
-          context: runner/images
-          file: runner/images/Dockerfile.${{ matrix.os }}
-          platforms: linux/riscv64
-          build-args: |
-            OS_VERSION=${{ matrix.os-version }}
-          tags: |
-            ghcr.io/${{ github.repository }}/runner/${{ matrix.os }}-${{ matrix.os-version }}:sha-${{ github.sha }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            ${{ format('type=registry,ref=ghcr.io/{0}/runner/{1}-{2}:buildcache', github.repository, matrix.os, matrix.os-version) }}
-          cache-to: |
-            ${{ github.ref_name == github.event.repository.default_branch && format('type=registry,ref=ghcr.io/{0}/runner/{1}-{2}:buildcache,mode=max', github.repository, matrix.os, matrix.os-version) || '' }}
+          source: ./runner/images
+          files: |
+            ./docker-bake.hcl
+            ${{ steps.meta.outputs.bake-file-labels }}
+          targets: ${{ matrix.bake-target }}
+          vars: |
+            REGISTRY=ghcr.io/${{ github.repository }}
+            TAG=sha-${{ github.sha }}
+          set: |
+            *.cache-from=type=registry,ref=ghcr.io/${{ github.repository }}/runner/${{ matrix.os }}-${{ matrix.os-version }}:buildcache
+            ${{ github.ref_name == github.event.repository.default_branch && format('*.cache-to=type=registry,ref=ghcr.io/{0}/runner/{1}-{2}:buildcache,mode=max', github.repository, matrix.os, matrix.os-version) || '' }}
           push: ${{ needs.setup.outputs.push-images == 'true' }}
           pull: ${{ github.ref_name == github.event.repository.default_branch }}
 

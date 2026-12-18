@@ -3,128 +3,120 @@
     "arg": "PYTHON310_VERSION",
     "json_tool": "Cached Tools/Python",
     "match_prefix": "3.10",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "per_os": true,
+    "python_build": true
   },
   {
     "arg": "PYTHON311_VERSION",
     "json_tool": "Cached Tools/Python",
     "match_prefix": "3.11",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "per_os": true,
+    "python_build": true
   },
   {
     "arg": "PYTHON312_VERSION",
     "json_tool": "Cached Tools/Python",
     "match_prefix": "3.12",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "per_os": true,
+    "python_build": true
   },
   {
     "arg": "PYTHON313_VERSION",
     "json_tool": "Cached Tools/Python",
     "match_prefix": "3.13",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "per_os": true,
+    "python_build": true,
+    "freethreaded": true
   },
   {
     "arg": "PYTHON314_VERSION",
     "json_tool": "Cached Tools/Python",
     "match_prefix": "3.14",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "per_os": true,
+    "python_build": true,
+    "freethreaded": true
   },
   {
     "arg": "PYTHON315_VERSION",
     "json_tool": "Cached Tools/Python",
     "match_prefix": "3.15",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "per_os": true,
+    "python_build": true,
+    "freethreaded": true
   },
   {
     "arg": "GO122_VERSION",
     "json_tool": "Cached Tools/Go",
-    "match_prefix": "1.22",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "1.22"
   },
   {
     "arg": "GO123_VERSION",
     "json_tool": "Cached Tools/Go",
-    "match_prefix": "1.23",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "1.23"
   },
   {
     "arg": "GO124_VERSION",
     "json_tool": "Cached Tools/Go",
-    "match_prefix": "1.24",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "1.24"
   },
   {
     "arg": "GO125_VERSION",
     "json_tool": "Cached Tools/Go",
-    "match_prefix": "1.25",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "1.25"
   },
   {
     "arg": "NODE20_VERSION",
     "json_tool": "Cached Tools/Node.js",
-    "match_prefix": "20",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "20"
   },
   {
     "arg": "NODE22_VERSION",
     "json_tool": "Cached Tools/Node.js",
-    "match_prefix": "22",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "22"
   },
   {
     "arg": "NODE24_VERSION",
     "json_tool": "Cached Tools/Node.js",
-    "match_prefix": "24",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "match_prefix": "24"
   },
   {
     "arg": "GRADLE_VERSION",
-    "json_tool": "Project Management/Gradle",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Project Management/Gradle"
   },
   {
     "arg": "MAVEN_VERSION",
-    "json_tool": "Project Management/Maven",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Project Management/Maven"
   },
   {
     "arg": "RUSTTOOLCHAIN_VERSION",
-    "json_tool": "Rust Tools/Rust",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Rust Tools/Rust"
   },
   {
     "arg": "RUSTUP_VERSION",
-    "json_tool": "Rust Tools/Rustup",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Rust Tools/Rustup"
   },
   {
     "arg": "DOCKERCOMPOSE_VERSION",
-    "json_tool": "Tools/Docker Compose v2",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Tools/Docker Compose v2"
   },
   {
     "arg": "DOCKERBUILDX_VERSION",
-    "json_tool": "Tools/Docker-Buildx",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Tools/Docker-Buildx"
   },
   {
     "arg": "GH_VERSION",
-    "json_tool": "CLI Tools/GitHub CLI",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "CLI Tools/GitHub CLI"
   },
   {
     "arg": "KUBECTL_VERSION",
-    "json_tool": "Tools/Kubectl",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Tools/Kubectl"
   },
   {
     "arg": "NINJA_VERSION",
-    "json_tool": "Tools/Ninja",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Tools/Ninja"
   },
   {
     "arg": "MOBY_VERSION",
-    "json_tool": "Tools/Docker Server",
-    "dockerfile": "runner/images/Dockerfile.ubuntu"
+    "json_tool": "Tools/Docker Server"
   }
 ]
