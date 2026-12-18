@@ -155,6 +155,13 @@ func LabelRoutes(cfg Config) []LabelRoute {
 			Selector:  NodeSelector{Board: BoardZhiheA210, Provider: ProviderRISE},
 			Image:     cfg.ImageUbuntu24,
 		},
+		{
+			// [ubuntu-26.04-riscv], entity: riseproject-dev, riseproject-staging
+			EntityIDs: []int64{RiseprojectDevOrgID, RiseprojectStagingOrgID},
+			Labels:    []string{GitHubLabelUbuntu26},
+			Selector:  NodeSelector{Board: BoardSpacemitK3, Provider: ProviderISCAS},
+			Image:     cfg.ImageUbuntu26,
+		},
 		// Global fallthrough: every other entities fall through the following cases
 		{
 			// [ubuntu-24.04-riscv]
