@@ -51,9 +51,9 @@ variable "COMMON_ARGS" {
     PIPX_CHECKSUM         = "sha256:302633d0061e0ab4269257501cbe1338cde5f00f22f121543706624aada0145e" # https://github.com/pypa/pipx/releases/1.16.7
 
     # https://github.com/riseproject-dev/github-actions-runner/releases (tag is v<VERSION>-riscv64-<BUILD>)
-    RUNNER_VERSION  = "2.339.1"
-    RUNNER_BUILD    = "20261218202416"
-    RUNNER_CHECKSUM = "sha256:0b3b66c08d81dd15ef670822bc8fd77cf3aa704c061534b6ef525da1257002f0"
+    RUNNER_VERSION  = "2.338.2"
+    RUNNER_BUILD    = "20261219175730"
+    RUNNER_CHECKSUM = "sha256:e29956e216e10e491bbcfececb9005be2801f459985df14b11d3d8859ea5fa13"
   }
 }
 
