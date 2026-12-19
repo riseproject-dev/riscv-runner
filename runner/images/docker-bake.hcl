@@ -59,8 +59,7 @@ variable "COMMON_ARGS" {
 
 # Python tarballs are built per Ubuntu release, see
 # https://github.com/riseproject-dev/python-versions/releases (tag is
-# <VERSION>-<BUILD>). An empty SHA256 means no build exists yet for that
-# release: the Dockerfile installs a stub.
+# <VERSION>-<BUILD>).
 variable "OS_ARGS" {
   default = {
     "24.04" = {

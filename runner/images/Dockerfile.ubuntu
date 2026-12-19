@@ -40,30 +40,14 @@ ARG OS_VERSION
 # Build Python 3.11
 FROM base-builder AS python-3.11
 
+ARG OS_VERSION
 ARG PYTHON311_VERSION
 ARG PYTHON311_BUILD
 ARG PYTHON311_TAG=${PYTHON311_VERSION}-${PYTHON311_BUILD}
 ARG PYTHON311_SHA256
+ADD --link --checksum=sha256:${PYTHON311_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON311_TAG}/python-${PYTHON311_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON311_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64.complete
-        exit 0
-    fi
-
-    # Download Python 3.11
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON311_TAG}/python-${PYTHON311_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz \
-        -o python-${PYTHON311_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON311_SHA256}  python-${PYTHON311_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64
-    tar -xzf python-${PYTHON311_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64.complete
-    rm -f python-${PYTHON311_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}/riscv64/bin/python3.11 --version
@@ -72,30 +56,14 @@ EOF
 # Build Python 3.12
 FROM base-builder AS python-3.12
 
+ARG OS_VERSION
 ARG PYTHON312_VERSION
 ARG PYTHON312_BUILD
 ARG PYTHON312_TAG=${PYTHON312_VERSION}-${PYTHON312_BUILD}
 ARG PYTHON312_SHA256
+ADD --link --checksum=sha256:${PYTHON312_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON312_TAG}/python-${PYTHON312_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON312_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64.complete
-        exit 0
-    fi
-
-    # Download Python 3.12
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON312_TAG}/python-${PYTHON312_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz \
-        -o python-${PYTHON312_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON312_SHA256}  python-${PYTHON312_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64
-    tar -xzf python-${PYTHON312_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64.complete
-    rm -f python-${PYTHON312_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON312_VERSION}/riscv64/bin/python3.12 --version
@@ -104,30 +72,14 @@ EOF
 # Build Python 3.13
 FROM base-builder AS python-3.13
 
+ARG OS_VERSION
 ARG PYTHON313_VERSION
 ARG PYTHON313_BUILD
 ARG PYTHON313_TAG=${PYTHON313_VERSION}-${PYTHON313_BUILD}
 ARG PYTHON313_SHA256
+ADD --link --checksum=sha256:${PYTHON313_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON313_TAG}/python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON313_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64.complete
-        exit 0
-    fi
-
-    # Download Python 3.13
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON313_TAG}/python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz \
-        -o python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON313_SHA256}  python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64
-    tar -xzf python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64.complete
-    rm -f python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64/bin/python3.13 --version
@@ -136,30 +88,14 @@ EOF
 # Build Python 3.13 (free threaded)
 FROM base-builder AS python-3.13t
 
+ARG OS_VERSION
 ARG PYTHON313_VERSION
 ARG PYTHON313_BUILD
 ARG PYTHON313_TAG=${PYTHON313_VERSION}-${PYTHON313_BUILD}
 ARG PYTHON313T_SHA256
+ADD --link --checksum=sha256:${PYTHON313T_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON313_TAG}/python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON313T_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded.complete
-        exit 0
-    fi
-
-    # Download Python 3.13
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON313_TAG}/python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz \
-        -o python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON313T_SHA256}  python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded
-    tar -xzf python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded.complete
-    rm -f python-${PYTHON313_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON313_VERSION}/riscv64-freethreaded/bin/python3.13 --version
@@ -168,30 +104,14 @@ EOF
 # Build Python 3.14
 FROM base-builder AS python-3.14
 
+ARG OS_VERSION
 ARG PYTHON314_VERSION
 ARG PYTHON314_BUILD
 ARG PYTHON314_TAG=${PYTHON314_VERSION}-${PYTHON314_BUILD}
 ARG PYTHON314_SHA256
+ADD --link --checksum=sha256:${PYTHON314_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON314_TAG}/python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON314_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64.complete
-        exit 0
-    fi
-
-    # Download Python 3.14
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON314_TAG}/python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz \
-        -o python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON314_SHA256}  python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64
-    tar -xzf python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64.complete
-    rm -f python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64/bin/python3.14 --version
@@ -200,30 +120,14 @@ EOF
 # Build Python 3.14 (free threaded)
 FROM base-builder AS python-3.14t
 
+ARG OS_VERSION
 ARG PYTHON314_VERSION
 ARG PYTHON314_BUILD
 ARG PYTHON314_TAG=${PYTHON314_VERSION}-${PYTHON314_BUILD}
 ARG PYTHON314T_SHA256
+ADD --link --checksum=sha256:${PYTHON314T_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON314_TAG}/python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON314T_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded.complete
-        exit 0
-    fi
-
-    # Download Python 3.14
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON314_TAG}/python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz \
-        -o python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON314T_SHA256}  python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded
-    tar -xzf python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded.complete
-    rm -f python-${PYTHON314_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON314_VERSION}/riscv64-freethreaded/bin/python3.14 --version
@@ -232,30 +136,14 @@ EOF
 # Build Python 3.15
 FROM base-builder AS python-3.15
 
+ARG OS_VERSION
 ARG PYTHON315_VERSION
 ARG PYTHON315_BUILD
 ARG PYTHON315_TAG=${PYTHON315_VERSION}-${PYTHON315_BUILD}
 ARG PYTHON315_SHA256
+ADD --link --checksum=sha256:${PYTHON315_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON315_TAG}/python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON315_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64.complete
-        exit 0
-    fi
-
-    # Download Python 3.15
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON315_TAG}/python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz \
-        -o python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON315_SHA256}  python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64
-    tar -xzf python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64.complete
-    rm -f python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64/bin/python3.15 --version
@@ -264,30 +152,14 @@ EOF
 # Build Python 3.15 (free threaded)
 FROM base-builder AS python-3.15t
 
+ARG OS_VERSION
 ARG PYTHON315_VERSION
 ARG PYTHON315_BUILD
 ARG PYTHON315_TAG=${PYTHON315_VERSION}-${PYTHON315_BUILD}
 ARG PYTHON315T_SHA256
+ADD --link --checksum=sha256:${PYTHON315T_SHA256} --unpack=true https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON315_TAG}/python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded
 RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON315T_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded.complete
-        exit 0
-    fi
-
-    # Download Python 3.15
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON315_TAG}/python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz \
-        -o python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON315T_SHA256}  python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded
-    tar -xzf python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded
     touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded.complete
-    rm -f python-${PYTHON315_VERSION}-linux-${OS_VERSION}-riscv64-freethreaded.tar.gz
 
     # Smoke test
     ${RUNNER_TOOL_CACHE}/Python/${PYTHON315_VERSION}/riscv64-freethreaded/bin/python3.15 --version

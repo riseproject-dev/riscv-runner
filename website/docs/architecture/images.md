@@ -20,8 +20,6 @@ The runner image is a multi-stage build based on Ubuntu. `Dockerfile.ubuntu` hol
 
 `docker-bake.hcl` defines one target per Ubuntu release (`ubuntu-24-04`, `ubuntu-26-04`). Each target's args are `COMMON_ARGS` (Go, Node.js, Gradle, Maven, Rust, Docker tooling, the GitHub runner) merged with that release's entry in `OS_ARGS` (Python, whose tarballs are built per Ubuntu release), plus `OS_VERSION`. A key in `OS_ARGS` overrides the same key in `COMMON_ARGS`.
 
-When a Python build does not exist yet for a release, leave its `*_SHA256` empty: the Dockerfile then installs an empty placeholder in the tool cache instead of downloading.
-
 ```sh
 cd runner/images
 docker buildx bake --print ubuntu-26-04       # inspect resolved args

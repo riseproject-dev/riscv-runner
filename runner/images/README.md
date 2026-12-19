@@ -31,7 +31,7 @@ TAG=dev docker buildx bake                     # override the :local tag
 docker buildx bake ubuntu-24-04 --set ubuntu-24-04.args.GO124_VERSION=1.24.14
 ```
 
-Args for each target are `COMMON_ARGS` merged with that release's `OS_ARGS` entry (Python tarballs are built per Ubuntu release). An empty Python `*_SHA256` means no build exists for that release yet; the Dockerfile installs an empty placeholder instead.
+Args for each target are `COMMON_ARGS` merged with that release's `OS_ARGS` entry (Python tarballs are built per Ubuntu release).
 
 Best run on a RISC-V host so no emulation is involved. On x86_64, `binfmt_misc` with QEMU will let the build complete, slowly.
 
