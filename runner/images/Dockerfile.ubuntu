@@ -37,38 +37,6 @@ EOF
 
 ARG OS_VERSION
 
-# Build Python 3.10
-FROM base-builder AS python-3.10
-
-ARG PYTHON310_VERSION
-ARG PYTHON310_BUILD
-ARG PYTHON310_TAG=${PYTHON310_VERSION}-${PYTHON310_BUILD}
-ARG PYTHON310_SHA256
-RUN bash -eux -o pipefail <<'EOF'
-    if [[ -z "${PYTHON310_SHA256}" ]]; then
-        # FIXME: no riseproject-dev/python-versions build for this OS yet
-        mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64
-        touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64.complete
-        exit 0
-    fi
-
-    # Download Python 3.10
-    curl -fsSL --retry 12 --retry-all-errors https://github.com/riseproject-dev/python-versions/releases/download/${PYTHON310_TAG}/python-${PYTHON310_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz \
-        -o python-${PYTHON310_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Verify package integrity
-    echo "${PYTHON310_SHA256}  python-${PYTHON310_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz" | sha256sum --check
-
-    # Unpack tar file
-    mkdir -p ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64
-    tar -xzf python-${PYTHON310_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz -C ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64
-    touch ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64.complete
-    rm -f python-${PYTHON310_VERSION}-linux-${OS_VERSION}-riscv64.tar.gz
-
-    # Smoke test
-    ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}/riscv64/bin/python3.10 --version
-EOF
-
 # Build Python 3.11
 FROM base-builder AS python-3.11
 
@@ -834,8 +802,6 @@ RUN bash -eux -o pipefail <<'EOF'
 EOF
 
 # Install Python
-ARG PYTHON310_VERSION
-COPY --link --from=python-3.10 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON310_VERSION}
 ARG PYTHON311_VERSION
 COPY --link --from=python-3.11 --chown=1001:1001 --chmod=0777 ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION} ${RUNNER_TOOL_CACHE}/Python/${PYTHON311_VERSION}
 ARG PYTHON312_VERSION
