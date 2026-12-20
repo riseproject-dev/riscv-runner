@@ -52,8 +52,8 @@ variable "COMMON_ARGS" {
 
     # https://github.com/riseproject-dev/github-actions-runner/releases (tag is v<VERSION>-riscv64-<BUILD>)
     RUNNER_VERSION  = "2.339.1"
-    RUNNER_BUILD    = "20261220103653"
-    RUNNER_CHECKSUM = "sha256:e1ed8b7594035a79aedfb09d3d70d2cc5e5a0b3a6cd5fb9220f2e4e877663b4c"
+    RUNNER_BUILD    = "20261220192445"
+    RUNNER_CHECKSUM = "sha256:cf8a6341d9de7dd71476b2c6b610f8b1c1678d4344ceb49bc87042a8f2f3e4ef"
   }
 }
 
