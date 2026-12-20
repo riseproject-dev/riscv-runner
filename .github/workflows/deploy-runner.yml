@@ -260,10 +260,127 @@ jobs:
           push: ${{ needs.setup.outputs.push-images == 'true' }}
           pull: ${{ github.ref_name == github.event.repository.default_branch }}
 
+  # Register the built image as an ephemeral runner and run a real job on it
+  # before deploying: some regressions only show up once the runner talks to
+  # the service.
+  test-runner:
+    name: Run the built ubuntu-24.04 image
+    if: ${{ needs.setup.outputs.push-images == 'true' }}
+    needs: [setup, build-images]
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      packages: read
+    env:
+      RUNNER_LABEL: test-${{ github.run_id }}-${{ github.run_attempt }}
+      RUNNER_IMAGE: ghcr.io/${{ github.repository }}/runner/ubuntu-24.04:sha-${{ github.sha }}
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RISEPROJECT_GHA_TESTING_APP_CLIENT_ID || secrets.RISEPROJECT_GHA_TESTING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY }}
+          permission-administration: write
+
+      - name: Login to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Pulled up front so a slow pull does not eat into the startup window below
+      - name: Pull the built image
+        run: docker pull "$RUNNER_IMAGE"
+
+      - name: Register the built image as a runner
+        id: register
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/actions/runners/generate-jitconfig" \
+            -f name="$RUNNER_LABEL" -F runner_group_id=1 -f "labels[]=$RUNNER_LABEL" -f work_folder=_work > _jit.json
+          echo "runner_id=$(jq -r .runner.id _jit.json)" >> "$GITHUB_OUTPUT"
+          jq -r .encoded_jit_config _jit.json > .jitconfig
+          rm _jit.json
+
+      # Mirrors the pod spec in control-plane/internal/k8s.go, except for host
+      # networking: the outer dockerd already owns docker0 in the host netns.
+      - name: Run the built image until it has run the smoke test job
+        run: |
+          RUNNER_JITCONFIG=$(cat .jitconfig); rm .jitconfig
+          echo "::add-mask::$RUNNER_JITCONFIG"
+          export RUNNER_JITCONFIG
+          docker run -d --name "$RUNNER_LABEL" --privileged \
+            -v /var/lib/docker \
+            -e RUNNER_WAIT_FOR_DOCKER_IN_SECONDS=60 \
+            -e RUNNER_JITCONFIG \
+            "$RUNNER_IMAGE"
+          unset RUNNER_JITCONFIG
+          for _ in $(seq 300); do
+            docker logs "$RUNNER_LABEL" 2>&1 | grep -q "Listening for Jobs" && break
+            [ "$(docker inspect -f '{{.State.Running}}' "$RUNNER_LABEL")" = true ] || break
+            sleep 1
+          done
+          if ! docker logs "$RUNNER_LABEL" 2>&1 | grep -q "Listening for Jobs"; then
+            docker logs "$RUNNER_LABEL" 2>&1
+            echo "❌ The built image did not start listening for jobs within 5 minutes"
+            exit 1
+          fi
+          echo "✅ The built image is listening for jobs"
+          RC=$(timeout 1800 docker wait "$RUNNER_LABEL") || RC=timeout
+          docker logs "$RUNNER_LABEL" 2>&1
+          [ "$RC" = 0 ] || { echo "❌ The built image exited with $RC"; exit 1; }
+
+      - name: Collect the built image's logs
+        if: always()
+        run: |
+          mkdir -p _logs
+          docker logs "$RUNNER_LABEL" > _logs/runner.log 2>&1 || true
+          RUNNER_VERSION=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$RUNNER_IMAGE" | sed -n 's/^RUNNER_VERSION=//p')
+          docker cp "$RUNNER_LABEL:/home/runner/actions-runner/cached/$RUNNER_VERSION/_diag" _logs/_diag || true
+          docker rm -f "$RUNNER_LABEL" || true
+
+      - name: Upload the built image's logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-runner-diag
+          path: _logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Unregister the built image's runner
+        if: always() && steps.register.outputs.runner_id
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: gh api -X DELETE "repos/${{ github.repository }}/actions/runners/${{ steps.register.outputs.runner_id }}" || true
+
+      # The smoke test job would otherwise stay queued for a runner that never comes
+      - name: Cancel the run
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel"
+
+  smoke-test:
+    name: Smoke test on the built ubuntu-24.04 image
+    if: ${{ needs.setup.outputs.push-images == 'true' }}
+    needs: [setup, build-images]
+    runs-on: test-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
   deploy-staging:
     if: github.repository_owner == 'riseproject-dev' && github.ref_name == github.event.repository.default_branch
     name: "deploy to staging"
-    needs: [setup, build-images, build-kube-proxy, build-pause, build-device-plugin]
+    needs: [setup, build-images, build-kube-proxy, build-pause, build-device-plugin, test-runner, smoke-test]
     runs-on: ubuntu-latest
     environment: staging
     concurrency:
@@ -337,7 +454,7 @@ jobs:
   deploy-prod:
     if: github.repository_owner == 'riseproject-dev' && github.ref_name == github.event.repository.default_branch
     name: "deploy to prod"
-    needs: [setup, build-images, build-kube-proxy, build-pause, build-device-plugin]
+    needs: [setup, build-images, build-kube-proxy, build-pause, build-device-plugin, test-runner, smoke-test]
     runs-on: ubuntu-latest
     environment: prod
     concurrency:
