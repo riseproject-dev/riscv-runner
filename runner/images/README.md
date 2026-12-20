@@ -19,7 +19,7 @@ Companion files outside `runner/images/`:
 
 - [`versions-map.json`](versions-map.json): mapping from bake args to upstream version sources.
 - [`../../scripts/update-versions.py`](../../scripts/update-versions.py): refreshes the values in `docker-bake.hcl` from the latest `actions/runner-images` releases.
-- [`../../.github/workflows/deploy-runner.yml`](../../.github/workflows/deploy-runner.yml): build, staging deploy, prod deploy.
+- [`../../.github/workflows/deploy-runner.yml`](../../.github/workflows/deploy-runner.yml): build, smoke test, staging deploy, prod deploy.
 - [`../../.github/workflows/update-images-versions-map.yml`](../../.github/workflows/update-images-versions-map.yml): weekly version sync.
 
 ## Build locally

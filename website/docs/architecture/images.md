@@ -73,7 +73,8 @@ A single `build-runner` matrix job builds the runner image. Currently only `ubun
 - **Platform:** `linux/riscv64`, built natively on self-hosted `ubuntu-24.04-riscv` runners. No QEMU emulation in the build path.
 - **Caching:** GitHub Actions Cache (`type=gha`) for Docker layer reuse. A concurrency group ensures only one build runs per scope.
 - **Registry choice:** Scaleway for `riseproject-dev/main`, `ghcr.io` for other internal branches, a tar artifact for external PRs.
-- **Deploy:** after `main` builds, `deploy-staging` retags `/runner/ubuntu-24.04:staging`, then `deploy-prod` retags `/runner/ubuntu-24.04:prod` after an environment-gated approval. Both deploys `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin` so each node pre-pulls the new image via the init container in the daemonset.
+- **Smoke test:** before any deploy, `test-runner` runs the freshly built `/runner/ubuntu-24.04:sha-<sha>` image on an `ubuntu-24.04-riscv` runner, the same way the control plane runs it (`docker run --privileged` with `RUNNER_JITCONFIG`), registered as an ephemeral repository runner with the label `test-<run_id>-<run_attempt>`. The `smoke-test` job targets that label and runs `actions/checkout`. Both deploy jobs depend on both jobs. The image's logs and `_diag/` are uploaded as the `test-runner-diag` artifact. Skipped for fork PRs, whose images are not pushed.
+- **Deploy:** after `main` builds and passes the smoke test, `deploy-staging` retags `/runner/ubuntu-24.04:staging`, then `deploy-prod` retags `/runner/ubuntu-24.04:prod` after an environment-gated approval. Both deploys `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin` so each node pre-pulls the new image via the init container in the daemonset.
 
 ### Version sync
 
@@ -108,6 +109,6 @@ ghcr.io/riseproject-dev/riscv-runner
 | [`riscv-runner-entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/riscv-runner-entrypoint.sh) | PID-1 entrypoint, exec's `run.sh --jitconfig "$RUNNER_JITCONFIG"` |
 | [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) | Build targets and pinned versions/checksums for all bundled tools and runtimes |
 | [`versions-map.json`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/versions-map.json) | Mapping from bake args to `actions/runner-images` manifest entries |
-| [`.github/workflows/deploy-runner.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/deploy-runner.yml) | Build, staging deploy, prod deploy |
+| [`.github/workflows/deploy-runner.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/deploy-runner.yml) | Build, smoke test, staging deploy, prod deploy |
 | [`.github/workflows/update-images-versions-map.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/update-images-versions-map.yml) | Weekly version sync |
 | [`scripts/update-versions.py`](https://github.com/riseproject-dev/riscv-runner/blob/main/scripts/update-versions.py) | Version sync script |

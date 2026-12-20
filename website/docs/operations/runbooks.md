@@ -125,6 +125,7 @@ Both apps share `GHAPP_WEBHOOK_SECRET`. Each app has its own RSA private key (`G
 | `K8S_KUBECONFIG` | `scheduler` runtime, image and device-plugin deploys | Kubeconfig with `edit` (scheduler) or cluster-admin (deploys) access |
 | `POSTGRES_URL` | `ghfe`, `scheduler` runtime | DSN, e.g. `postgresql://user:pass@host:5432/db?sslmode=require` |
 | `TRACE_API_SECRET` | `ghfe`, `trace_installation.py` | Bearer token for `/trace/*` endpoints |
+| `RISEPROJECT_GHA_TESTING_APP_CLIENT_ID`, `RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY` | `deploy-runner.yml` (`test-runner`) | GitHub App with `administration: write` on this repository, to register the smoke-test runner (the client id can also be a variable) |
 | `RISCV_RUNNER_SAMPLE_ACCESS_TOKEN` | `deploy-control-plane.yml` | PAT for triggering the sample workflow on staging deploy |
 
 ## Build a runner image locally
@@ -143,7 +144,8 @@ Best run on a RISC-V host so no emulation is involved. On x86_64, `binfmt_misc` 
 ## Rolling out an image update
 
 1. Merge a PR that changes `images/**`. CI builds `/runner/ubuntu-24.04:sha-<sha>` and pushes it.
-2. `deploy-staging` retags as `/runner/ubuntu-24.04:staging`, then `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin -n kube-system`. The init container in the daemonset pre-pulls the new image to every node.
-3. The `deploy-prod` job waits for an environment-gated approval before retagging as `/runner/ubuntu-24.04:prod`. New runner pods provisioned after that point pull the new image.
+2. `test-runner` starts that image as an ephemeral runner and `smoke-test` runs a job on it. If either fails, nothing is deployed: check the `test-runner-diag` artifact for the image's logs and `_diag/`.
+3. `deploy-staging` retags as `/runner/ubuntu-24.04:staging`, then `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin -n kube-system`. The init container in the daemonset pre-pulls the new image to every node.
+4. The `deploy-prod` job waits for an environment-gated approval before retagging as `/runner/ubuntu-24.04:prod`. New runner pods provisioned after that point pull the new image.
 
 A runner pod that is currently running an old image will keep that image for the duration of its job. Image updates are not retroactive.

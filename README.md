@@ -45,7 +45,7 @@ Each component has its own workflow under `.github/workflows/`, scoped by `paths
 |----------|----------|--------------|
 | [`deploy-website.yml`](.github/workflows/deploy-website.yml) | `website/**`, manual | Build and deploy the Jekyll site to GitHub Pages |
 | [`deploy-control-plane.yml`](.github/workflows/deploy-control-plane.yml) | `control-plane/**`, manual | Test, build, push, deploy `ghfe`+`scheduler` to Scaleway (staging then prod with approval) |
-| [`deploy-runner.yml`](.github/workflows/deploy-runner.yml) | `runner/**`, daily at 06:00 UTC, manual | Build the runner image on RISC-V hardware plus both DaemonSet images, push, retag for staging then prod, roll out across the cluster |
+| [`deploy-runner.yml`](.github/workflows/deploy-runner.yml) | `runner/**`, daily at 06:00 UTC, manual | Build the runner image on RISC-V hardware plus both DaemonSet images, push, smoke-test the Ubuntu 24.04 image, retag for staging then prod, roll out across the cluster |
 | [`update-images-versions-map.yml`](.github/workflows/update-images-versions-map.yml) | weekly cron, manual | Run `scripts/update-versions.py` and open a draft PR if pinned versions changed |
 
 ## Components in 30 seconds
