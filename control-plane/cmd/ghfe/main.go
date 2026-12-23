@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	cfg, err := internal.LoadConfigFromEnv()
+	cfg, err := internal.LoadCIConfigFromEnv()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "init: "+err.Error())
 		os.Exit(2)
@@ -28,14 +28,14 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	db, err := internal.OpenDB(ctx, cfg)
+	db, err := internal.OpenCIDB(ctx, cfg.Config)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "init db: "+err.Error())
 		os.Exit(2)
 	}
 	defer db.Close()
 
-	gh, err := internal.NewGHClient(cfg)
+	gh, err := internal.NewGHClient(cfg.GHAppOrgKey, cfg.GHAppPersonalKey)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "init gh: "+err.Error())
 		os.Exit(2)
@@ -66,8 +66,8 @@ func main() {
 
 // App holds the ghfe runtime dependencies handed to each request handler.
 type App struct {
-	Config       internal.Config
-	DB           internal.DB
+	Config       internal.CIConfig
+	DB           internal.CIDB
 	GH           internal.GitHubClient
 	StagingProxy *http.Client // used by proxyToStaging; tests inject a stub
 }

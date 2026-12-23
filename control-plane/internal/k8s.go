@@ -42,68 +42,94 @@ func NewK8sClientFromInterface(cs kubernetes.Interface) *K8sClient {
 	return &K8sClient{cs: cs, Namespace: "default"}
 }
 
-// ProvisionRunner creates the runner pod. The exact shape (host-network,
-// privileged, two emptyDir volumes, single container, RUNNER_JITCONFIG env,
-// ephemeral-storage limit on scaleway-em-rv1 only) is load-bearing. Don't tweak
-// without a test.
-func (k *K8sClient) ProvisionRunner(ctx context.Context, jitConfig, runnerName, image string, sel NodeSelector, entity Entity) error {
-	if !sel.Valid() {
-		return ErrEmptySelector
-	}
+// runnerPodOptions is what each workload adds on top of the shared runner pod
+// shape. Everything else comes from newRunnerPod and must stay identical
+// across workloads.
+type runnerPodOptions struct {
+	Workload                      string
+	Labels                        map[string]string
+	Env                           []corev1.EnvVar
+	ActiveDeadlineSeconds         int64
+	TerminationGracePeriodSeconds *int64
+	Volumes                       []corev1.Volume
+	VolumeMounts                  []corev1.VolumeMount
+}
+
+// newRunnerPod builds the pod shape shared by the CI and MCP workloads. The
+// shape (host-network, privileged, two emptyDir volumes, single container,
+// ephemeral-storage limit on scaleway-em-rv1 only) is load-bearing. Don't
+// tweak without a test.
+func newRunnerPod(spec RunnerSpec, o runnerPodOptions) *corev1.Pod {
 	limits := corev1.ResourceList{
 		"riseproject.com/runner": resource.MustParse("1"),
 	}
-	if sel.Board == BoardScalewayEMRV1 {
+	if spec.Selector.Board == BoardScalewayEMRV1 {
 		limits["ephemeral-storage"] = resource.MustParse("90Gi")
 	}
 
 	// Pod labels mirror the selector so AvailableSlots can count actives with
 	// the same selector it uses for nodes.
 	podLabels := map[string]string{
-		"app":                         "rise-riscv-runner",
-		"riseproject.dev/entity_id":   strconv.FormatInt(entity.ID, 10),
-		"riseproject.dev/entity_name": entity.Name,
+		"app":         "rise-riscv-runner",
+		LabelWorkload: o.Workload,
 	}
-	for key, v := range sel.Labels() {
+	for key, v := range o.Labels {
+		podLabels[key] = v
+	}
+	for key, v := range spec.Selector.Labels() {
 		podLabels[key] = v
 	}
 
-	pod := &corev1.Pod{
+	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   runnerName,
+			Name:   spec.Name,
 			Labels: podLabels,
 		},
 		Spec: corev1.PodSpec{
-			NodeSelector: sel.Labels(),
-			// 24h queue limit + 5d execution limit + 2h buffer = 525600s.
-			ActiveDeadlineSeconds: ptr.To(int64(525600)),
-			RestartPolicy:         corev1.RestartPolicyNever,
-			HostNetwork:           true,
+			NodeSelector:                  spec.Selector.Labels(),
+			ActiveDeadlineSeconds:         ptr.To(o.ActiveDeadlineSeconds),
+			TerminationGracePeriodSeconds: o.TerminationGracePeriodSeconds,
+			RestartPolicy:                 corev1.RestartPolicyNever,
+			HostNetwork:                   true,
 			Containers: []corev1.Container{{
 				Name:            "runner",
-				Image:           image,
-				ImagePullPolicy: corev1.PullIfNotPresent,
+				Image:           spec.Image,
+				ImagePullPolicy: corev1.PullPolicy(spec.PullPolicy),
 				// privileged is required so the in-container dockerd can set
 				// up iptables rules and the docker0 bridge.
 				SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)},
-				Env: []corev1.EnvVar{
-					{Name: "RUNNER_WAIT_FOR_DOCKER_IN_SECONDS", Value: "60"},
-					{Name: "RUNNER_JITCONFIG", Value: jitConfig},
-				},
-				Resources: corev1.ResourceRequirements{Limits: limits},
-				VolumeMounts: []corev1.VolumeMount{
+				Env:             o.Env,
+				Resources:       corev1.ResourceRequirements{Limits: limits},
+				VolumeMounts: append([]corev1.VolumeMount{
 					{Name: "docker-graph", MountPath: "/var/lib/docker"},
 					{Name: "k0s", MountPath: "/var/lib/k0s"},
-				},
+				}, o.VolumeMounts...),
 			}},
-			Volumes: []corev1.Volume{
+			Volumes: append([]corev1.Volume{
 				{Name: "docker-graph", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 				{Name: "k0s", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-			},
+			}, o.Volumes...),
 		},
 	}
-	_, err := k.cs.CoreV1().Pods(k.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	return err
+}
+
+// createRunnerPod is the create call both Provision*Runner methods share.
+func (k *K8sClient) createRunnerPod(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
+	created, err := k.cs.CoreV1().Pods(k.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil, ErrPodExists
+	}
+	return created, err
+}
+
+// PullPolicyFor picks IfNotPresent for the image the device plugin
+// pre-caches on every runner node, and Always for anything else so new tags
+// are picked up.
+func PullPolicyFor(image, precached string) PullPolicy {
+	if image == precached {
+		return PullIfNotPresent
+	}
+	return PullAlways
 }
 
 func (k *K8sClient) ListPods(ctx context.Context) ([]Pod, error) {
@@ -124,6 +150,7 @@ func (k *K8sClient) ListPods(ctx context.Context) ([]Pod, error) {
 func convertPod(p *corev1.Pod) Pod {
 	out := Pod{
 		Name:         p.Name,
+		Workload:     p.Labels[LabelWorkload],
 		Phase:        string(p.Status.Phase),
 		NodeName:     p.Spec.NodeName,
 		Message:      p.Status.Message,
@@ -354,51 +381,4 @@ func (k *K8sClient) AvailableSlots(ctx context.Context, sel NodeSelector) (Capac
 	}, nil
 }
 
-// CollectPodFailureInfo builds the FailureInfoV2 shape: container exit
-// codes/messages/logs plus pod events. Best-effort — never returns an error.
-func (k *K8sClient) CollectPodFailureInfo(ctx context.Context, p Pod, reason FailureReason) FailureInfoV2 {
-	info := FailureInfoV2{
-		Reason:     reason,
-		Containers: map[string]ContainerInfo{},
-		Events:     nil,
-		PodMessage: p.Message,
-		PodReason:  p.Reason,
-	}
-	collect := func(list []ContainerStatus) {
-		for _, cs := range list {
-			ci := ContainerInfo{
-				ExitCode: cs.ExitCode,
-				Reason:   cs.Reason,
-				Message:  cs.Message,
-			}
-			if cs.Waiting && ci.Reason == "" && ci.Message == "" {
-				ci.Reason = cs.WaitingReason
-				ci.Message = cs.WaitingMessage
-			}
-			logs, _ := k.GetPodLogs(ctx, p.Name, cs.Name)
-			ci.Logs = logs
-			info.Containers[cs.Name] = ci
-		}
-	}
-	collect(p.Containers)
-	collect(p.InitContainers)
-	evs, _ := k.GetPodEvents(ctx, p.Name) // best-effort; an empty Events slice is OK
-	for _, ev := range evs {
-		info.Events = append(info.Events, EventInfo{
-			Type:      ev.Type,
-			Reason:    ev.Reason,
-			Message:   ev.Message,
-			Count:     ev.Count,
-			FirstSeen: optTime(ev.FirstSeen),
-			LastSeen:  optTime(ev.LastSeen),
-		})
-	}
-	return info
-}
-
-func optTime(t *time.Time) string {
-	if t == nil {
-		return ""
-	}
-	return t.Format(time.RFC3339)
-}
+var _ KubeClient = (*K8sClient)(nil)

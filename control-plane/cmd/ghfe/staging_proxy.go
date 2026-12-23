@@ -15,7 +15,7 @@ import (
 // entity is listed as a staging-test repo in EntityConfigs.
 // Prod forwards those workflow_job webhooks to the staging ghfe so the
 // staging environment can exercise a real repo end-to-end.
-func shouldProxyToStaging(cfg internal.Config, entity internal.Entity) bool {
+func shouldProxyToStaging(cfg internal.CIConfig, entity internal.Entity) bool {
 	if !cfg.Prod || cfg.StagingURL == "" {
 		return false
 	}

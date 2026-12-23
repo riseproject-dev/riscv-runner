@@ -14,6 +14,8 @@ The schema models three things:
 - **`workers`** records supply (each provisioned pod becomes one row; never deleted).
 - **`installation_events`** is an append-only history of every webhook delivery and every scheduler GitHub-auth failure. See [Installation event log](installation-events).
 
+The MCP allocation service (`cmd/mcp`) keeps its own tables in the `mcp-prod` and `mcp-staging` schemas of the same database, under the same credentials. See [MCP schemas](#mcp-schemas).
+
 ## Enums
 
 ```sql
@@ -86,7 +88,7 @@ CREATE TABLE workers (
 CREATE INDEX idx_workers_active ON workers (entity_id, job_labels, k8s_selector) WHERE status != 'completed';
 ```
 
-Inserts come exclusively from the [scheduler](scheduler) as part of `tryProvision` (which retries on `ErrDuplicatePodName` to handle name collisions). Worker rows are **never deleted**: terminal rows with `failure_info` populated are kept for post-mortem debugging. The `(entity_id, job_labels)` index supports demand matching.
+Inserts come exclusively from the [scheduler](scheduler) as part of `tryProvision` (which retries on `ErrDuplicatePodName` to handle name collisions). The insert also refuses any name present in `"mcp-{prod,staging}".mcp_machines`, because the scheduler matches pods to workers by name and would otherwise adopt and kill an MCP pod. The MCP schema must therefore exist before a scheduler with that check is deployed. Worker rows are **never deleted**: terminal rows with `failure_info` populated are kept for post-mortem debugging. The `(entity_id, job_labels)` index supports demand matching.
 
 A worker row's lifecycle is decoupled from its pod's. The row transitions to `completed` or `failed` on pod phase change, even though the pod itself stays around for the 6-hour delete grace so its logs and events remain inspectable.
 
@@ -113,6 +115,62 @@ CREATE INDEX idx_install_events_entity       ON installation_events (entity_id, 
 
 `ghfe` writes one row per accepted webhook; the scheduler writes one row per GitHub-auth failure. See [Installation event log](installation-events) for the read side, available diagnoses, and the trace endpoints.
 
+## MCP schemas
+
+The allocation service owns `mcp_tokens` and `mcp_machines`. Only the allocation service connects to them; the jumpbox and the RVM pods reach this state through its HTTP APIs. Apply this once per stage, replacing `mcp-prod` with `mcp-staging` for staging:
+
+```sql
+CREATE SCHEMA "mcp-prod";
+SET search_path TO "mcp-prod";
+
+CREATE TABLE mcp_tokens (
+    id            TEXT PRIMARY KEY,
+    token_hash    BYTEA NOT NULL UNIQUE,          -- sha256 of the agent bearer token
+    description   TEXT NOT NULL,
+    max_machines  INT NOT NULL,                   -- concurrent active machines
+    max_lifetime  INTERVAL NOT NULL,              -- hard_deadline = created_at + max_lifetime
+    disabled      BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TYPE mcp_machine_status_enum AS ENUM ('provisioning', 'ready', 'finished', 'failed');
+
+CREATE TABLE mcp_machines (
+    pod_name          TEXT PRIMARY KEY,           -- also the MCP machine_id and the SSH host name
+    token_id          TEXT NOT NULL REFERENCES mcp_tokens(id),
+    config            TEXT NOT NULL,
+    status            mcp_machine_status_enum NOT NULL,
+    agent_key_fp      TEXT NOT NULL UNIQUE,       -- SHA256:... fingerprint, any key type
+    agent_public_key  TEXT NOT NULL,              -- authorized_keys line, type embedded
+    pod_key_fp        TEXT NOT NULL UNIQUE,
+    pod_token_hash    BYTEA NOT NULL UNIQUE,      -- sha256 of the pod bearer token
+    host_public_key   TEXT NOT NULL,              -- pod sshd host key, authorized_keys line
+    k8s_node          TEXT,
+    created_at        TIMESTAMPTZ NOT NULL,
+    ready_at          TIMESTAMPTZ,
+    tunnel_seen_at    TIMESTAMPTZ,
+    lease_deadline    TIMESTAMPTZ NOT NULL,
+    hard_deadline     TIMESTAMPTZ NOT NULL,
+    finished_at       TIMESTAMPTZ,
+    finish_reason     TEXT                        -- released | lease_expired | max_lifetime | pod_failed | no_capacity
+);
+
+CREATE INDEX idx_mcp_machines_active ON mcp_machines (status) WHERE status IN ('provisioning', 'ready');
+
+-- Shared placeholder agent token (64 '0' characters) until token issuance exists.
+INSERT INTO mcp_tokens (id, token_hash, description, max_machines, max_lifetime)
+VALUES ('placeholder',
+        sha256(convert_to(repeat('0', 64), 'UTF8')),
+        'shared placeholder until token issuance exists',
+        4, '8 hours');
+```
+
+- Private keys are never stored, and no column records a key type: fingerprints and `authorized_keys` lines carry it.
+- A machine's keys are accepted by the jumpbox only while its row is `provisioning` or `ready`. Moving the row to `finished` or `failed` revokes both keys at once.
+- Inserts lock the token row (`SELECT ... FOR UPDATE`) before counting active machines, so concurrent allocations cannot exceed `max_machines`.
+- Inserts refuse any name present in the CI `workers` table, the mirror of the check on `workers` inserts.
+- The reaper claims active rows with `FOR UPDATE SKIP LOCKED`, so a second allocation service replica is harmless.
+
 ## Demand matching query
 
 The scheduler's `demandMatch` reduces to two `COUNT`s keyed by `(entity_id, job_labels)`. `job_labels` is the JSONB array sorted at write time, so equality matches without normalisation at read time.
@@ -136,6 +194,8 @@ WHERE entity_id = $1 AND job_labels = $2
 - **`ghfe`** writes the `jobs` side-effect and the `installation_events` row in **separate transactions**. If the log write fails after the side-effect has committed, the handler returns 500 and GitHub redelivers. Re-deliveries converge: `add_job` is idempotent and the worker-status updates are no-ops on a second run.
 - **Scheduler** runs `syncWorkersState` inside `WithWorkerLock`, which opens a transaction, issues `LOCK TABLE workers IN EXCLUSIVE MODE`, and pins the same connection for all `mark_worker_*` calls. Concurrent scheduler instances block on the lock, never racing.
 - The scheduler `WaitForJob` opens a separate `pgx.Conn` (outside the pool) for `LISTEN {schema}_queue_event` so the long-lived notification connection does not exhaust the connection pool.
+
+- **Allocation service** opens its own pool with `search_path` set to the MCP schema and no `LISTEN` connection. Cross-workload name checks reference the other schema explicitly.
 
 ## Connection settings
 

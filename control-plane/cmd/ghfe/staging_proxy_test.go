@@ -37,10 +37,10 @@ func (s *stubRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	return s.resp, s.err
 }
 
-func prodAppWithProxy(rt *stubRT) (*App, *testutil.FakeDB) {
-	db := testutil.NewFakeDB()
-	cfg := internal.Config{
-		Prod:          true,
+func prodAppWithProxy(rt *stubRT) (*App, *testutil.FakeCIDB) {
+	db := testutil.NewFakeCIDB()
+	cfg := internal.CIConfig{
+		Config:        internal.Config{Prod: true},
 		WebhookSecret: webhookSecret,
 		StagingURL:    "https://staging.example/ghfe",
 		ImageUbuntu24: "img24",
@@ -166,18 +166,18 @@ func TestStagingProxy_UpstreamFailure(t *testing.T) {
 
 // TestShouldProxyToStaging_Negatives pins the four ways the proxy does NOT fire.
 func TestShouldProxyToStaging_Negatives(t *testing.T) {
-	prod := internal.Config{Prod: true, StagingURL: "https://s"}
+	prod := internal.CIConfig{Config: internal.Config{Prod: true}, StagingURL: "https://s"}
 	riseDevEntity := internal.Entity{ID: internal.RiseprojectDevOrgID}
 	riseStagingEntity := internal.Entity{ID: internal.RiseprojectStagingOrgID}
 	unknownEntity := internal.Entity{ID: 999999}
 
 	cases := []struct {
 		name string
-		cfg  internal.Config
+		cfg  internal.CIConfig
 		ent  internal.Entity
 	}{
-		{"staging instance", internal.Config{Prod: false, StagingURL: "https://s"}, riseStagingEntity},
-		{"no staging url", internal.Config{Prod: true}, riseStagingEntity},
+		{"staging instance", internal.CIConfig{Config: internal.Config{Prod: false}, StagingURL: "https://s"}, riseStagingEntity},
+		{"no staging url", internal.CIConfig{Config: internal.Config{Prod: true}}, riseStagingEntity},
 		{"entity not in config", prod, unknownEntity},
 		{"entity in config but not a staging entity", prod, riseDevEntity},
 	}

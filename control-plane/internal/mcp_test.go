@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: MIT
+
+package internal
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+// TestProvisionMCPRunner_Shape checks the C4 contract: the shared runner shape, the
+// MCP labels and env, and the Secret owned by the pod.
+func TestProvisionMCPRunner_Shape(t *testing.T) {
+	cs := fake.NewSimpleClientset()
+	k := NewK8sClientFromInterface(cs)
+	spec := MCPRunnerSpec{
+		RunnerSpec: RunnerSpec{
+			Name:       "rise-riscv-runner-abcdefghi",
+			Image:      "img-mcp",
+			PullPolicy: PullIfNotPresent,
+			Selector:   NodeSelector{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
+		},
+		HardDeadline: time.Now().Add(time.Hour),
+		JBAddr:       "jumpbox.example:22",
+		ASURL:        "https://as.example",
+		Secret:       map[string][]byte{MCPSecretPodToken: []byte("riscv_runner_pod_x")},
+	}
+	if err := k.ProvisionMCPRunner(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	p := fakePod(t, k, spec.Name)
+	for key, want := range map[string]string{
+		"app": "rise-riscv-runner", LabelWorkload: WorkloadMCP,
+		LabelBoard: BoardScalewayEMRV1, LabelProvider: ProviderScaleway,
+	} {
+		if p.Labels[key] != want {
+			t.Errorf("label %s=%q want %q", key, p.Labels[key], want)
+		}
+	}
+	if _, ok := p.Labels["riseproject.dev/entity_id"]; ok {
+		t.Error("MCP pod carries a CI entity label")
+	}
+	if !p.Spec.HostNetwork || p.Spec.RestartPolicy != corev1.RestartPolicyNever {
+		t.Error("shared shape not applied")
+	}
+	if d := *p.Spec.ActiveDeadlineSeconds; d < 3590 || d > 3600 {
+		t.Errorf("activeDeadlineSeconds=%d want ~3600", d)
+	}
+	if g := p.Spec.TerminationGracePeriodSeconds; g == nil || *g != 10 {
+		t.Errorf("terminationGracePeriodSeconds=%v want 10", g)
+	}
+	c := p.Spec.Containers[0]
+	if c.Resources.Limits.Name("ephemeral-storage", "").String() != "90Gi" {
+		t.Error("missing ephemeral-storage on scaleway-em-rv1")
+	}
+	mustHaveEnv(t, c.Env, "RISE_RISCV_RUNNER_JB_ADDR", "jumpbox.example:22")
+	mustHaveEnv(t, c.Env, "RISE_RISCV_RUNNER_AS_URL", "https://as.example")
+	mustHaveEnv(t, c.Env, "RISE_RISCV_RUNNER_SECRET_DIR", MCPSecretDir)
+	for _, e := range c.Env {
+		if e.Name == "RISE_RISCV_RUNNER_POD_NAME" && (e.ValueFrom == nil || e.ValueFrom.FieldRef.FieldPath != "metadata.name") {
+			t.Error("pod name must come from the downward API")
+		}
+		if e.Name == "RUNNER_JITCONFIG" {
+			t.Error("MCP pod carries CI env")
+		}
+	}
+	var mounted bool
+	for _, m := range c.VolumeMounts {
+		if m.MountPath == MCPSecretDir && m.ReadOnly {
+			mounted = true
+		}
+	}
+	if !mounted {
+		t.Error("secret not mounted read-only")
+	}
+	for _, v := range p.Spec.Volumes {
+		if v.Secret != nil && (v.Secret.SecretName != spec.Name || *v.Secret.DefaultMode != 0o400) {
+			t.Errorf("secret volume %+v", v.Secret)
+		}
+	}
+
+	s, err := cs.CoreV1().Secrets("default").Get(context.Background(), spec.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.OwnerReferences) != 1 || s.OwnerReferences[0].Kind != "Pod" || s.OwnerReferences[0].Name != spec.Name {
+		t.Errorf("owner refs %+v", s.OwnerReferences)
+	}
+	if string(s.Data[MCPSecretPodToken]) != "riscv_runner_pod_x" {
+		t.Error("secret data not stored")
+	}
+
+	if err := k.ProvisionMCPRunner(context.Background(), spec); !errors.Is(err, ErrPodExists) {
+		t.Errorf("second create err=%v want ErrPodExists", err)
+	}
+}
+
+// TestMCPDB_Postgres runs the MCP queries against a real server, which
+// pgxmock cannot check (types, enum casts, cross-schema names). It needs
+// the staging and mcp-staging DDL from website/docs/architecture/database.md
+// applied to TEST_POSTGRES_URL.
+func TestMCPDB_Postgres(t *testing.T) {
+	url := os.Getenv("TEST_POSTGRES_URL")
+	if url == "" {
+		t.Skip("TEST_POSTGRES_URL not set")
+	}
+	ctx := context.Background()
+	cfg := Config{PostgresURL: url}
+	cfg.ApplyStage()
+	dbi, err := OpenMCPDB(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbi.Close()
+	db := dbi.(*pgMCPDB)
+	ciPool, err := openPool(ctx, cfg, cfg.PostgresSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ciPool.Close()
+	ci := &pgCIDB{pool: ciPool, schema: cfg.PostgresSchema}
+
+	for _, q := range []string{
+		`DELETE FROM mcp_machines`,
+		`DELETE FROM mcp_tokens WHERE id <> 'placeholder'`,
+		`DELETE FROM staging.workers`,
+		`UPDATE mcp_tokens SET max_machines = 2 WHERE id = 'placeholder'`,
+	} {
+		if _, err := db.pool.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+
+	h := sha256.Sum256([]byte("0000000000000000000000000000000000000000000000000000000000000000"))
+	tok, ok, err := db.GetTokenByHash(ctx, h[:])
+	if err != nil || !ok || tok.ID != "placeholder" || tok.MaxLifetime != 8*time.Hour || tok.MaxMachines != 2 {
+		t.Fatalf("placeholder token = %+v ok=%v err=%v", tok, ok, err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	machine := func(name, suffix string) MCPMachine {
+		return MCPMachine{
+			PodName: name, TokenID: "placeholder", Config: "scaleway-em-rv1",
+			AgentKeyFP: "SHA256:agent" + suffix, AgentPublicKey: "ssh-ed25519 A" + suffix,
+			PodKeyFP: "SHA256:pod" + suffix, PodTokenHash: []byte("pod" + suffix),
+			HostPublicKey: "ssh-ed25519 H" + suffix, CreatedAt: now,
+			LeaseDeadline: now.Add(15 * time.Minute), HardDeadline: now.Add(time.Hour),
+		}
+	}
+
+	// Names are unique across both workloads, in both directions.
+	if _, err := ciPool.Exec(ctx, `INSERT INTO workers (pod_name, provider, entity_id, entity_name, entity_type,
+		installation_id, k8s_selector, k8s_image) VALUES ('ci-name', 'github', 1, 'e', 'Organization', 1, '{}', 'img')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertMachine(ctx, machine("ci-name", "0")); !errors.Is(err, ErrDuplicatePodName) {
+		t.Errorf("insert over CI name: %v", err)
+	}
+	if err := db.InsertMachine(ctx, machine("m1", "1")); err != nil {
+		t.Fatalf("insert m1: %v", err)
+	}
+	if err := db.InsertMachine(ctx, machine("m1", "x")); !errors.Is(err, ErrDuplicatePodName) {
+		t.Errorf("duplicate insert: %v", err)
+	}
+	if err := ci.AddWorker(ctx, Worker{PodName: "m1", Provider: "github", EntityType: "Organization"}, nil); !errors.Is(err, ErrDuplicatePodName) {
+		t.Errorf("AddWorker over MCP name: %v", err)
+	}
+	if err := ci.AddWorker(ctx, Worker{PodName: "ci-free", Provider: "github", EntityType: "Organization"}, []string{"x"}); err != nil {
+		t.Errorf("AddWorker: %v", err)
+	}
+	if err := db.InsertMachine(ctx, machine("m2", "2")); err != nil {
+		t.Fatalf("insert m2: %v", err)
+	}
+	if err := db.InsertMachine(ctx, machine("m3", "3")); !errors.Is(err, ErrMCPQuotaExceeded) {
+		t.Errorf("third insert: %v want quota", err)
+	}
+	if n, err := db.CountActiveMachines(ctx, "placeholder"); err != nil || n != 2 {
+		t.Errorf("count = %d, %v", n, err)
+	}
+
+	m, err := db.MarkReady(ctx, "m1", now.Add(time.Second))
+	if err != nil || m.Status != MCPMachineReady || m.ReadyAt == nil || m.TunnelSeenAt == nil {
+		t.Fatalf("ready = %+v %v", m, err)
+	}
+	m, err = db.RenewLease(ctx, "m1", now.Add(2*time.Hour), true, now.Add(2*time.Second))
+	if err != nil || !m.LeaseDeadline.Equal(now.Add(time.Hour)) || !m.TunnelSeenAt.Equal(now.Add(2*time.Second)) {
+		t.Errorf("renew capped = %+v %v", m, err)
+	}
+	m, err = db.RenewLease(ctx, "m1", now.Add(time.Minute), false, now)
+	if err != nil || !m.LeaseDeadline.Equal(now.Add(time.Hour)) || !m.TunnelSeenAt.Equal(now.Add(2*time.Second)) {
+		t.Errorf("renew must not shorten or touch tunnel: %+v %v", m, err)
+	}
+	if err := db.SetMachineNode(ctx, "m1", "node-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	keys, err := db.LookupKeys(ctx, []string{"SHA256:agent1", "SHA256:pod2", "SHA256:nope"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys["SHA256:agent1"] != (MCPKeyBinding{MCPKeyRoleAgent, "m1"}) ||
+		keys["SHA256:pod2"] != (MCPKeyBinding{MCPKeyRolePod, "m2"}) {
+		t.Errorf("lookup = %v", keys)
+	}
+
+	err = db.WithClaimedMachines(ctx, func(ctx context.Context, ms []MCPMachine) error {
+		if len(ms) != 2 {
+			t.Errorf("claimed %d machines", len(ms))
+		}
+		_, err := db.FinishMachine(ctx, "m2", MCPMachineFailed, MCPFinishNoCapacity, now)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.FinishMachine(ctx, "m2", MCPMachineFinished, MCPFinishReleased, now); !errors.Is(err, ErrMCPMachineNotActive) {
+		t.Errorf("finish twice: %v", err)
+	}
+	if _, err := db.MarkReady(ctx, "m2", now); !errors.Is(err, ErrMCPMachineNotActive) {
+		t.Errorf("ready on ended: %v", err)
+	}
+	got, ok, err := db.GetMachineByPodTokenHash(ctx, []byte("pod2"))
+	if err != nil || !ok || got.Status != MCPMachineFailed || *got.FinishReason != MCPFinishNoCapacity || got.FinishedAt == nil {
+		t.Errorf("m2 = %+v %v", got, err)
+	}
+	if keys, _ := db.LookupKeys(ctx, []string{"SHA256:pod2"}); len(keys) != 0 {
+		t.Errorf("ended machine still resolves: %v", keys)
+	}
+	got, _, _ = db.GetMachine(ctx, "m1")
+	if got.K8sNode == nil || *got.K8sNode != "node-1" {
+		t.Errorf("k8s_node = %v", got.K8sNode)
+	}
+	active, err := db.ListActiveMachines(ctx, "placeholder")
+	if err != nil || len(active) != 1 || active[0].PodName != "m1" {
+		t.Errorf("active = %+v %v", active, err)
+	}
+	names, err := db.ListActivePodNames(ctx)
+	if err != nil || len(names) != 1 || !names["m1"] {
+		t.Errorf("names = %v %v", names, err)
+	}
+}

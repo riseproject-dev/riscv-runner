@@ -114,7 +114,7 @@ func dropKeys(m map[string]any, drop map[string]struct{}) map[string]any {
 // matchLabelsToK8s maps a job's labels to (node selector, image). Returns
 // ok=false with a zero selector when no rule matches; the caller emits
 // IGNORED_NO_LABEL.
-func matchLabelsToK8s(cfg internal.Config, entityID int64, labels []string) (sel internal.NodeSelector, image string, ok bool) {
+func matchLabelsToK8s(cfg internal.CIConfig, entityID int64, labels []string) (sel internal.NodeSelector, image string, ok bool) {
 	for _, route := range internal.LabelRoutes(cfg) {
 		if len(route.EntityIDs) > 0 && !slices.Contains(route.EntityIDs, entityID) {
 			continue

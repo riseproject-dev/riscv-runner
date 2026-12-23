@@ -3,103 +3,52 @@
 package internal
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
 
-func TestOrDefault(t *testing.T) {
-	if got := orDefault("", "fallback"); got != "fallback" {
-		t.Errorf("empty: got %q", got)
+func TestEnv(t *testing.T) {
+	vars := map[string]string{"SET": "v"}
+	env := NewEnv(func(k string) string { return vars[k] })
+	if got := env.Optional("UNSET", "fallback"); got != "fallback" {
+		t.Errorf("Optional unset: %q", got)
 	}
-	if got := orDefault("v", "fallback"); got != "v" {
-		t.Errorf("non-empty: got %q", got)
+	if got := env.Optional("SET", "fallback"); got != "v" {
+		t.Errorf("Optional set: %q", got)
 	}
-}
-
-func TestLoadConfig_AllRequiredPresentProd(t *testing.T) {
-	env := map[string]string{
-		"PROD":                       "true",
-		"PROD_URL":                   "https://prod",
-		"STAGING_URL":                "https://stg",
-		"POSTGRES_URL":               "postgres://x",
-		"K8S_KUBECONFIG":             "kube: yaml",
-		"LOGLEVEL":                   "DEBUG",
-		"TRACE_API_SECRET":           "tsec",
-		"GHAPP_WEBHOOK_SECRET":       "wsec",
-		"GHAPP_ORG_PRIVATE_KEY":      "okey",
-		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
+	if got := env.Required("SET"); got != "v" || env.Err() != nil {
+		t.Errorf("Required set: %q %v", got, env.Err())
 	}
-	cfg, err := LoadConfig(func(k string) string { return env[k] })
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if !cfg.Prod || cfg.PostgresSchema != "prod" {
-		t.Errorf("prod path off: %+v", cfg)
-	}
-	if cfg.RunnerPrefix != "rise-riscv-runner-" {
-		t.Errorf("runner prefix: %q", cfg.RunnerPrefix)
-	}
-	if !strings.Contains(cfg.ImageUbuntu24, "ubuntu-24.04:prod") {
-		t.Errorf("image24: %q", cfg.ImageUbuntu24)
-	}
-	if !strings.Contains(cfg.ImageUbuntu26, "ubuntu-26.04:prod") {
-		t.Errorf("image26: %q", cfg.ImageUbuntu26)
-	}
-	if cfg.LogLevel != "DEBUG" {
-		t.Errorf("loglevel: %q", cfg.LogLevel)
+	env.Required("A")
+	env.Required("B")
+	if err := env.Err(); err == nil || !strings.Contains(err.Error(), "A, B") {
+		t.Errorf("Err = %v, want both missing names", err)
 	}
 }
 
-func TestLoadConfig_StagingDefaults(t *testing.T) {
-	env := map[string]string{
-		"PROD_URL":                   "https://prod",
-		"STAGING_URL":                "https://stg",
-		"POSTGRES_URL":               "postgres://x",
-		"K8S_KUBECONFIG":             "kube: yaml",
-		"TRACE_API_SECRET":           "tsec",
-		"GHAPP_WEBHOOK_SECRET":       "wsec",
-		"GHAPP_ORG_PRIVATE_KEY":      "okey",
-		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
-	}
-	cfg, err := LoadConfig(func(k string) string { return env[k] })
-	if err != nil {
-		t.Fatalf("err: %v", err)
-	}
-	if cfg.Prod || cfg.PostgresSchema != "staging" {
-		t.Errorf("expected staging: %+v", cfg)
-	}
-	if cfg.RunnerPrefix != "rise-riscv-runner-staging-" {
-		t.Errorf("staging prefix: %q", cfg.RunnerPrefix)
-	}
-	if cfg.LogLevel != "INFO" {
-		t.Errorf("default loglevel should be INFO: %q", cfg.LogLevel)
-	}
-	if !strings.Contains(cfg.ImageUbuntu24, "ubuntu-24.04:staging") {
-		t.Errorf("staging image24: %q", cfg.ImageUbuntu24)
-	}
-}
-
-func TestLoadConfig_MissingRequiredListed(t *testing.T) {
-	cfg, err := LoadConfig(func(string) string { return "" })
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	if cfg.PostgresSchema != "" {
-		t.Errorf("cfg should be zero: %+v", cfg)
-	}
-	for _, k := range []string{"PROD_URL", "STAGING_URL", "POSTGRES_URL", "K8S_KUBECONFIG", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY"} {
-		if !strings.Contains(err.Error(), k) {
-			t.Errorf("missing key %q not mentioned: %v", k, err)
+func TestLoadConfig_Stage(t *testing.T) {
+	for prod, want := range map[string][2]string{
+		"true": {"prod", "rise-riscv-runner-"},
+		"":     {"staging", "rise-riscv-runner-staging-"},
+	} {
+		vars := map[string]string{"PROD": prod, "POSTGRES_URL": "p", "K8S_KUBECONFIG": "k"}
+		env := NewEnv(func(k string) string { return vars[k] })
+		cfg := LoadConfig(env)
+		if env.Err() != nil || cfg.PostgresSchema != want[0] || cfg.Stage() != want[0] || cfg.RunnerPrefix != want[1] || cfg.LogLevel != "INFO" {
+			t.Errorf("PROD=%q: %+v err=%v", prod, cfg, env.Err())
 		}
 	}
 }
 
-func TestLoadConfigFromEnv_NoEnv(t *testing.T) {
-	// Unset every required var so the env-backed loader fails cleanly.
-	for _, k := range []string{"PROD_URL", "STAGING_URL", "POSTGRES_URL", "K8S_KUBECONFIG", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY", "PROD", "LOGLEVEL"} {
-		t.Setenv(k, "")
-	}
-	if _, err := LoadConfigFromEnv(); err == nil {
-		t.Fatal("expected error with empty env")
+func TestRandSuffix(t *testing.T) {
+	re := regexp.MustCompile(`^[a-z0-9]{9}$`)
+	seen := map[string]bool{}
+	for range 100 {
+		s := RandSuffix(RunnerSuffixLen)
+		if !re.MatchString(s) || seen[s] {
+			t.Fatalf("bad or repeated suffix %q", s)
+		}
+		seen[s] = true
 	}
 }

@@ -3,27 +3,204 @@
 package internal
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pashagolub/pgxmock/v4"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
-// newMockDB returns a pgDB wired to a pgxmock pool with regex query matching.
-// Tests register expectations on the returned mock and call methods on pgDB.
-func newMockDB(t *testing.T) (*pgDB, pgxmock.PgxPoolIface) {
+func TestParseEntityType(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    EntityType
+		wantErr bool
+	}{
+		{"Organization", EntityOrganization, false},
+		{"User", EntityUser, false},
+		{"", "", true},
+		{"organization", "", true},
+		{"Bot", "", true},
+	}
+	for _, c := range cases {
+		got, err := ParseEntityType(c.in)
+		if c.wantErr {
+			if err == nil {
+				t.Errorf("%q: expected error", c.in)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%q: unexpected err %v", c.in, err)
+		}
+		if got != c.want {
+			t.Errorf("%q: got %v want %v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestEntity_LogValue(t *testing.T) {
+	var buf bytes.Buffer
+	h := slog.NewTextHandler(&buf, nil)
+	slog.New(h).Info("hi", "entity", Entity{Type: EntityOrganization, Name: "acme", ID: 42})
+	s := buf.String()
+	if !strings.Contains(s, "entity.type=Organization") {
+		t.Errorf("type missing: %q", s)
+	}
+	if !strings.Contains(s, "entity.name=acme") {
+		t.Errorf("name missing: %q", s)
+	}
+	if !strings.Contains(s, "entity.id=42") {
+		t.Errorf("id missing: %q", s)
+	}
+}
+
+func TestJob_Entity(t *testing.T) {
+	j := Job{EntityID: 7, EntityName: "acme", EntityType: "Organization"}
+	e := j.Entity()
+	if e.ID != 7 || e.Name != "acme" || e.Type != EntityOrganization {
+		t.Errorf("got %+v", e)
+	}
+}
+
+func TestWorker_Entity(t *testing.T) {
+	w := Worker{EntityID: 9, EntityName: "luhenry", EntityType: "User"}
+	e := w.Entity()
+	if e.ID != 9 || e.Name != "luhenry" || e.Type != EntityUser {
+		t.Errorf("got %+v", e)
+	}
+}
+
+func TestGitHubAPIError_Error(t *testing.T) {
+	e := &GitHubAPIError{StatusCode: 404, Message: "Not Found"}
+	if e.Error() != "Not Found" {
+		t.Errorf("got %q", e.Error())
+	}
+}
+
+func TestAgeSeconds(t *testing.T) {
+	// nil pointer → +Inf-ish
+	if got := AgeSeconds(nil); got < 1e100 {
+		t.Errorf("nil should be huge, got %v", got)
+	}
+
+	t0 := time.Now().Add(-30 * time.Second)
+	got := AgeSeconds(&t0)
+	if math.Abs(got-30) > 5 {
+		t.Errorf("expected ~30, got %v", got)
+	}
+}
+
+func TestLoadCIConfig_AllRequiredPresentProd(t *testing.T) {
+	env := map[string]string{
+		"PROD":                       "true",
+		"PROD_URL":                   "https://prod",
+		"STAGING_URL":                "https://stg",
+		"POSTGRES_URL":               "postgres://x",
+		"K8S_KUBECONFIG":             "kube: yaml",
+		"LOGLEVEL":                   "DEBUG",
+		"TRACE_API_SECRET":           "tsec",
+		"GHAPP_WEBHOOK_SECRET":       "wsec",
+		"GHAPP_ORG_PRIVATE_KEY":      "okey",
+		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
+	}
+	cfg, err := LoadCIConfig(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if !cfg.Prod || cfg.PostgresSchema != "prod" {
+		t.Errorf("prod path off: %+v", cfg)
+	}
+	if cfg.RunnerPrefix != "rise-riscv-runner-" {
+		t.Errorf("runner prefix: %q", cfg.RunnerPrefix)
+	}
+	if !strings.Contains(cfg.ImageUbuntu24, "ubuntu-24.04:prod") {
+		t.Errorf("image24: %q", cfg.ImageUbuntu24)
+	}
+	if !strings.Contains(cfg.ImageUbuntu26, "ubuntu-26.04:prod") {
+		t.Errorf("image26: %q", cfg.ImageUbuntu26)
+	}
+	if cfg.LogLevel != "DEBUG" {
+		t.Errorf("loglevel: %q", cfg.LogLevel)
+	}
+}
+
+func TestLoadCIConfig_StagingDefaults(t *testing.T) {
+	env := map[string]string{
+		"PROD_URL":                   "https://prod",
+		"STAGING_URL":                "https://stg",
+		"POSTGRES_URL":               "postgres://x",
+		"K8S_KUBECONFIG":             "kube: yaml",
+		"TRACE_API_SECRET":           "tsec",
+		"GHAPP_WEBHOOK_SECRET":       "wsec",
+		"GHAPP_ORG_PRIVATE_KEY":      "okey",
+		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
+	}
+	cfg, err := LoadCIConfig(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if cfg.Prod || cfg.PostgresSchema != "staging" {
+		t.Errorf("expected staging: %+v", cfg)
+	}
+	if cfg.RunnerPrefix != "rise-riscv-runner-staging-" {
+		t.Errorf("staging prefix: %q", cfg.RunnerPrefix)
+	}
+	if cfg.LogLevel != "INFO" {
+		t.Errorf("default loglevel should be INFO: %q", cfg.LogLevel)
+	}
+	if !strings.Contains(cfg.ImageUbuntu24, "ubuntu-24.04:staging") {
+		t.Errorf("staging image24: %q", cfg.ImageUbuntu24)
+	}
+}
+
+func TestLoadCIConfig_MissingRequiredListed(t *testing.T) {
+	cfg, err := LoadCIConfig(func(string) string { return "" })
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if cfg.PostgresSchema != "" {
+		t.Errorf("cfg should be zero: %+v", cfg)
+	}
+	for _, k := range []string{"PROD_URL", "STAGING_URL", "POSTGRES_URL", "K8S_KUBECONFIG", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("missing key %q not mentioned: %v", k, err)
+		}
+	}
+}
+
+func TestLoadCIConfigFromEnv_NoEnv(t *testing.T) {
+	// Unset every required var so the env-backed loader fails cleanly.
+	for _, k := range []string{"PROD_URL", "STAGING_URL", "POSTGRES_URL", "K8S_KUBECONFIG", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY", "PROD", "LOGLEVEL"} {
+		t.Setenv(k, "")
+	}
+	if _, err := LoadCIConfigFromEnv(); err == nil {
+		t.Fatal("expected error with empty env")
+	}
+}
+
+// newMockDB returns a pgCIDB wired to a pgxmock pool with regex query matching.
+// Tests register expectations on the returned mock and call methods on pgCIDB.
+func newMockDB(t *testing.T) (*pgCIDB, pgxmock.PgxPoolIface) {
 	t.Helper()
 	mock, err := pgxmock.NewPool(pgxmock.QueryMatcherOption(pgxmock.QueryMatcherRegexp))
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
 	}
 	t.Cleanup(mock.Close)
-	return &pgDB{pool: mock, schema: "staging"}, mock
+	return &pgCIDB{pool: mock, schema: "staging"}, mock
 }
 
 // anyN returns n pgxmock.AnyArg() placeholders for tests that don't care
@@ -340,6 +517,20 @@ func TestAddWorker_DuplicateError(t *testing.T) {
 	err := db.AddWorker(context.Background(), Worker{PodName: "p"}, nil)
 	if !errors.Is(err, ErrDuplicatePodName) {
 		t.Fatalf("expected ErrDuplicatePodName, got %v", err)
+	}
+}
+
+func TestAddWorker_ChecksMCPMachines(t *testing.T) {
+	db, mock := newMockDB(t)
+	mock.ExpectExec(`INSERT INTO workers.*WHERE NOT EXISTS \(SELECT 1 FROM "mcp-staging"\."mcp_machines" WHERE pod_name = \$1\)`).
+		WithArgs(anyN(10)...).
+		WillReturnResult(pgxmock.NewResult("INSERT", 0))
+	err := db.AddWorker(context.Background(), Worker{PodName: "p"}, nil)
+	if !errors.Is(err, ErrDuplicatePodName) {
+		t.Fatalf("expected ErrDuplicatePodName, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -667,5 +858,223 @@ func TestSortedJSON_StableOrder(t *testing.T) {
 	_ = json.Unmarshal([]byte(got), &arr)
 	if len(arr) != 3 || arr[0] != "a" || arr[1] != "b" || arr[2] != "c" {
 		t.Errorf("not sorted: %v", arr)
+	}
+}
+
+func ciSpec(name string, pp PullPolicy, sel NodeSelector, e Entity) CIRunnerSpec {
+	return CIRunnerSpec{
+		RunnerSpec: RunnerSpec{Name: name, Image: "img", PullPolicy: pp, Selector: sel},
+		JITConfig:  "jit",
+		Entity:     e,
+	}
+}
+
+// TestProvisionCIRunner_UsesHostNetwork asserts pod.spec.hostNetwork=true on every
+// pool — invariant 9de4c35.
+func TestProvisionCIRunner_UsesHostNetwork(t *testing.T) {
+	for _, pool := range []string{"scaleway-em-rv1", "spacemit-k1"} {
+		k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+		if err := k.ProvisionCIRunner(context.Background(), ciSpec("runner-"+pool, PullIfNotPresent, NodeSelector{Board: pool}, Entity{ID: 1, Name: "ent"})); err != nil {
+			t.Fatalf("provision: %v", err)
+		}
+		p := fakePod(t, k, "runner-"+pool)
+		if !p.Spec.HostNetwork {
+			t.Errorf("pool=%s expected HostNetwork=true", pool)
+		}
+	}
+}
+
+// TestProvisionCIRunner_EmptyDirVolumes asserts the two emptyDir volumes for
+// /var/lib/docker and /var/lib/k0s exist on every pool (invariants 0028278/653a5ba).
+func TestProvisionCIRunner_EmptyDirVolumes(t *testing.T) {
+	k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+	if err := k.ProvisionCIRunner(context.Background(), ciSpec("r", PullIfNotPresent, NodeSelector{Board: "scaleway-em-rv1", Provider: ProviderScaleway}, Entity{ID: 1, Name: "ent"})); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	p := fakePod(t, k, "r")
+	type mount struct {
+		name string
+		path string
+	}
+	want := []mount{{"docker-graph", "/var/lib/docker"}, {"k0s", "/var/lib/k0s"}}
+	if len(p.Spec.Containers) != 1 {
+		t.Fatalf("expected single container, got %d", len(p.Spec.Containers))
+	}
+	for _, m := range want {
+		var foundVolume, foundMount bool
+		for _, v := range p.Spec.Volumes {
+			if v.Name == m.name && v.EmptyDir != nil {
+				foundVolume = true
+			}
+		}
+		for _, vm := range p.Spec.Containers[0].VolumeMounts {
+			if vm.Name == m.name && vm.MountPath == m.path {
+				foundMount = true
+			}
+		}
+		if !foundVolume {
+			t.Errorf("volume %s emptyDir not found", m.name)
+		}
+		if !foundMount {
+			t.Errorf("volumeMount %s at %s not found", m.name, m.path)
+		}
+	}
+}
+
+// TestProvisionCIRunner_DiskLimitsOnlyOnScalewayEM asserts ephemeral-storage=90Gi
+// only on the scaleway-em-rv1 board (invariant 3286cf6).
+func TestProvisionCIRunner_DiskLimitsOnlyOnScalewayEM(t *testing.T) {
+	tests := []struct {
+		pool     string
+		wantDisk bool
+	}{
+		{BoardScalewayEMRV1, true},
+		{BoardSpacemitK1, false},
+		{BoardSpacemitK3, false},
+	}
+	for _, tc := range tests {
+		k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+		if err := k.ProvisionCIRunner(context.Background(), ciSpec("r-"+tc.pool, PullIfNotPresent, NodeSelector{Board: tc.pool}, Entity{ID: 1, Name: "ent"})); err != nil {
+			t.Fatalf("[%s] provision: %v", tc.pool, err)
+		}
+		p := fakePod(t, k, "r-"+tc.pool)
+		limits := p.Spec.Containers[0].Resources.Limits
+		_, has := limits["ephemeral-storage"]
+		if has != tc.wantDisk {
+			t.Errorf("pool=%s ephemeral-storage present=%v want=%v", tc.pool, has, tc.wantDisk)
+		}
+		if has {
+			q := limits["ephemeral-storage"]
+			want := resource.MustParse("90Gi")
+			if q.Cmp(want) != 0 {
+				t.Errorf("pool=%s ephemeral-storage=%s want 90Gi", tc.pool, q.String())
+			}
+		}
+		if _, has := limits["riseproject.com/runner"]; !has {
+			t.Errorf("pool=%s runner limit missing", tc.pool)
+		}
+	}
+}
+
+// TestProvisionCIRunner_NoSidecar asserts pod has exactly one container, no
+// docker-certs volume, no DOCKER_* env (invariant 5c5004f).
+func TestProvisionCIRunner_NoSidecar(t *testing.T) {
+	k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+	if err := k.ProvisionCIRunner(context.Background(), ciSpec("r", PullIfNotPresent, NodeSelector{Board: "scaleway-em-rv1", Provider: ProviderScaleway}, Entity{ID: 1, Name: "ent"})); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	p := fakePod(t, k, "r")
+	if len(p.Spec.Containers) != 1 {
+		t.Fatalf("expected single container, got %d", len(p.Spec.Containers))
+	}
+	for _, v := range p.Spec.Volumes {
+		if strings.Contains(v.Name, "docker-cert") {
+			t.Errorf("docker-certs volume %s leaked into spec", v.Name)
+		}
+	}
+	for _, e := range p.Spec.Containers[0].Env {
+		if strings.HasPrefix(e.Name, "DOCKER_") {
+			t.Errorf("DOCKER_* env leaked: %s", e.Name)
+		}
+	}
+	// Required env present
+	mustHaveEnv(t, p.Spec.Containers[0].Env, "RUNNER_WAIT_FOR_DOCKER_IN_SECONDS", "60")
+	mustHaveEnv(t, p.Spec.Containers[0].Env, "RUNNER_JITCONFIG", "jit")
+}
+
+// TestProvisionCIRunner_Labels asserts the CI pod labels are set.
+func TestProvisionCIRunner_Labels(t *testing.T) {
+	k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+	if err := k.ProvisionCIRunner(context.Background(), ciSpec("r", PullIfNotPresent, NodeSelector{Board: "scaleway-em-rv1", Provider: ProviderScaleway}, Entity{ID: 42, Name: "pytorch"})); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	p := fakePod(t, k, "r")
+	want := map[string]string{
+		"app":                         "rise-riscv-runner",
+		"riseproject.dev/entity_id":   "42",
+		"riseproject.dev/entity_name": "pytorch",
+		"riseproject.dev/board":       "scaleway-em-rv1",
+		"riseproject.dev/workload":    "ci",
+	}
+	for k, v := range want {
+		if p.Labels[k] != v {
+			t.Errorf("label %s=%q want %q", k, p.Labels[k], v)
+		}
+	}
+	if p.Spec.NodeSelector["riseproject.dev/board"] != "scaleway-em-rv1" {
+		t.Errorf("nodeSelector board mismatch: %v", p.Spec.NodeSelector)
+	}
+}
+
+// TestProvisionCIRunner_TimeoutsAndPrivileged asserts the lesser invariants:
+// activeDeadlineSeconds=525600, restartPolicy=Never, container privileged=true.
+func TestProvisionCIRunner_TimeoutsAndPrivileged(t *testing.T) {
+	k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+	if err := k.ProvisionCIRunner(context.Background(), ciSpec("r", PullIfNotPresent, NodeSelector{Board: "scaleway-em-rv1", Provider: ProviderScaleway}, Entity{ID: 1, Name: "ent"})); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	p := fakePod(t, k, "r")
+	if p.Spec.ActiveDeadlineSeconds == nil || *p.Spec.ActiveDeadlineSeconds != 525600 {
+		t.Errorf("activeDeadlineSeconds=%v want 525600", p.Spec.ActiveDeadlineSeconds)
+	}
+	if p.Spec.RestartPolicy != corev1.RestartPolicyNever {
+		t.Errorf("restartPolicy=%v want Never", p.Spec.RestartPolicy)
+	}
+	sc := p.Spec.Containers[0].SecurityContext
+	if sc == nil || sc.Privileged == nil || !*sc.Privileged {
+		t.Errorf("container not privileged")
+	}
+}
+
+func TestCollectCIPodFailureInfo_BuildsV2Shape(t *testing.T) {
+	exit := int32(1)
+	terminatedAt := time.Now()
+	pod := Pod{
+		Name: "p", Message: "msg", Reason: "BadStuff",
+		Containers: []ContainerStatus{{
+			Name: "runner", Terminated: true, TerminatedAt: &terminatedAt,
+			ExitCode: &exit, Reason: "Error", Message: "boom",
+		}, {
+			Name: "waiting", Waiting: true,
+			WaitingReason: "ImagePull", WaitingMessage: "pulling",
+		}},
+	}
+	cs := fake.NewSimpleClientset(
+		&corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: "e1", Namespace: "default"},
+			InvolvedObject: corev1.ObjectReference{Name: "p"},
+			Type:           "Warning", Reason: "Failed", Message: "uh-oh", Count: 1,
+		},
+	)
+	k := NewK8sClientFromInterface(cs)
+	info := k.CollectCIPodFailureInfo(context.Background(), pod, ReasonPodFailed)
+	if info.Reason != ReasonPodFailed {
+		t.Errorf("reason wrong: %+v", info)
+	}
+	if info.PodMessage != "msg" || info.PodReason != "BadStuff" {
+		t.Errorf("pod fields lost: %+v", info)
+	}
+	runner, ok := info.Containers["runner"]
+	if !ok || runner.ExitCode == nil || *runner.ExitCode != 1 || runner.Reason != "Error" {
+		t.Errorf("runner container wrong: %+v", runner)
+	}
+	waiting := info.Containers["waiting"]
+	if waiting.Reason != "ImagePull" || waiting.Message != "pulling" {
+		t.Errorf("waiting container falls back to waiting fields: %+v", waiting)
+	}
+	if len(info.Events) != 1 || info.Events[0].Reason != "Failed" {
+		t.Errorf("events not collected: %+v", info.Events)
+	}
+}
+
+func TestProvisionCIRunner_ImagePullPolicy(t *testing.T) {
+	for _, pp := range []PullPolicy{PullIfNotPresent, PullAlways} {
+		k := NewK8sClientFromInterface(fake.NewSimpleClientset())
+		if err := k.ProvisionCIRunner(context.Background(), ciSpec("r", pp, NodeSelector{Board: "scaleway-em-rv1", Provider: ProviderScaleway}, Entity{ID: 1, Name: "ent"})); err != nil {
+			t.Fatalf("provision: %v", err)
+		}
+		if got := fakePod(t, k, "r").Spec.Containers[0].ImagePullPolicy; string(got) != string(pp) {
+			t.Errorf("imagePullPolicy=%v want %v", got, pp)
+		}
 	}
 }

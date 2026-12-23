@@ -131,6 +131,5 @@ On `workflow_job.in_progress`, the handler updates `status` to `running` and set
 - [`control-plane/cmd/ghfe/staging_proxy.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/ghfe/staging_proxy.go): prod-to-staging forwarder.
 - [`control-plane/cmd/ghfe/setup.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/ghfe/setup.go) and [`setup.gohtml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/ghfe/setup.gohtml): post-install landing pages.
 - [`control-plane/cmd/ghfe/trace.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/ghfe/trace.go): trace endpoint implementations.
-- [`control-plane/internal/db.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/db.go): PostgreSQL operations.
 - [`control-plane/internal/github.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/github.go): GitHub App auth and REST client.
-- [`control-plane/internal/constants.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/constants.go): config, entity ID constants, `EntityConfigs`.
+- [`control-plane/internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go): CI config, entity ID constants, `EntityConfigs`, PostgreSQL operations.

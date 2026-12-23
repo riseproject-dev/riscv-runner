@@ -111,7 +111,7 @@ func (a *App) PodPhaseSync(ctx context.Context, pods map[string]internal.Pod, wo
 			}
 		case "Failed":
 			if w.Status == "pending" || w.Status == "running" {
-				info := a.K8s.CollectPodFailureInfo(ctx, p, internal.ReasonPodFailed)
+				info := a.K8s.CollectCIPodFailureInfo(ctx, p, internal.ReasonPodFailed)
 				if err := a.DB.MarkWorkerFailed(ctx, name, p.NodeName, info, p.FinishedAt()); err != nil {
 					slog.Error("MarkWorkerFailed failed", "entity", w.Entity(), "pod_name", name, "err", err)
 				}
@@ -139,7 +139,7 @@ func (a *App) UnreachableNodeCheck(ctx context.Context, pods map[string]internal
 		e := w.Entity()
 		slog.Warn("Worker pod stranded on unreachable node, marking failed",
 			"entity", e, "worker", name, "node", p.NodeName)
-		info := a.K8s.CollectPodFailureInfo(ctx, p, internal.ReasonNodeUnreachable)
+		info := a.K8s.CollectCIPodFailureInfo(ctx, p, internal.ReasonNodeUnreachable)
 		now := time.Now().UTC()
 		if err := a.DB.MarkWorkerFailed(ctx, name, p.NodeName, info, &now); err != nil {
 			slog.Error("MarkWorkerFailed failed", "entity", e, "worker", name, "err", err)
@@ -336,7 +336,7 @@ func (a *App) failAndCleanup(ctx context.Context, w internal.Worker, pod interna
 			return
 		}
 	}
-	info := a.K8s.CollectPodFailureInfo(ctx, pod, reason)
+	info := a.K8s.CollectCIPodFailureInfo(ctx, pod, reason)
 	now := time.Now().UTC()
 	node := pod.NodeName
 	if node == "" && w.K8sNode != nil {

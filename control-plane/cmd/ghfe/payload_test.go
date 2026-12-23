@@ -68,7 +68,7 @@ func TestTrimWorkflowJobPayload_DropsURLsLicenseSteps(t *testing.T) {
 
 // TestMatchLabelsToK8s covers entity-specific and global label routes.
 func TestMatchLabelsToK8s(t *testing.T) {
-	cfg := internal.Config{
+	cfg := internal.CIConfig{
 		ImageUbuntu24: "img24",
 		ImageUbuntu26: "img26",
 	}

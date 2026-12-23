@@ -113,6 +113,21 @@ jobs:
             ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
           push: ${{ env.PUSH_IMAGES == 'true' }}
 
+      - name: Build mcp image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          platforms: linux/amd64
+          context: control-plane
+          file: control-plane/Dockerfile
+          target: mcp
+          tags: ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=gha,scope=docker
+          cache-to: |
+            ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
+          push: ${{ env.PUSH_IMAGES == 'true' }}
+
   deploy-staging:
     if: github.repository_owner == 'riseproject-dev' && github.ref_name == github.event.repository.default_branch
     name: "deploy to staging"
@@ -151,6 +166,12 @@ jobs:
             -t ghcr.io/${{ github.repository }}/scheduler:staging \
             ghcr.io/${{ github.repository }}/scheduler:sha-${{ github.sha }}
 
+      - name: Tag mcp image for staging
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp:staging \
+            ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
+
       - name: Deploy to Scaleway
         working-directory: control-plane
         run: npm ci && npx serverless deploy --stage=staging
@@ -162,6 +183,10 @@ jobs:
           K8S_KUBECONFIG: ${{ secrets.K8S_KUBECONFIG_GH_APP }}
           POSTGRES_URL: ${{ secrets.POSTGRES_URL }}
           TRACE_API_SECRET: ${{ secrets.TRACE_API_SECRET }}
+          MCP_JB_TOKEN_SHA256: ${{ secrets.MCP_JB_TOKEN_SHA256 }}
+          MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
+          MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
+          MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
 
       - name: Health check
         working-directory: control-plane
@@ -213,6 +238,12 @@ jobs:
             -t ghcr.io/${{ github.repository }}/scheduler:prod \
             ghcr.io/${{ github.repository }}/scheduler:sha-${{ github.sha }}
 
+      - name: Tag mcp image for prod
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp:prod \
+            ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
+
       - name: Deploy to Scaleway
         working-directory: control-plane
         run: npm ci && npx serverless@3 deploy --stage=main
@@ -224,6 +255,10 @@ jobs:
           K8S_KUBECONFIG: ${{ secrets.K8S_KUBECONFIG_GH_APP }}
           POSTGRES_URL: ${{ secrets.POSTGRES_URL }}
           TRACE_API_SECRET: ${{ secrets.TRACE_API_SECRET }}
+          MCP_JB_TOKEN_SHA256: ${{ secrets.MCP_JB_TOKEN_SHA256 }}
+          MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
+          MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
+          MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
 
       - name: Health check
         working-directory: control-plane

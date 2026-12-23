@@ -21,7 +21,7 @@ func TestWorkers_PaginationAndLinkHeader(t *testing.T) {
 	}
 
 	// Reset GetAllWorkers paging using a shim that respects perPage so total > perPage.
-	db.Workers = db.Workers[:50] // We rely on FakeDB returning total=len(Workers) for any page.
+	db.Workers = db.Workers[:50] // We rely on FakeCIDB returning total=len(Workers) for any page.
 
 	// Page 0 of 50 with per_page=10 → expect next + last links, no prev/first.
 	r := httptest.NewRequest("GET", "/workers.json?per_page=10&page=0", nil)

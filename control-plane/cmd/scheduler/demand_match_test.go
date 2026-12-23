@@ -13,12 +13,12 @@ import (
 )
 
 // schedTestApp wires a scheduler App with fakes shared across tests.
-func schedTestApp() (*App, *testutil.FakeDB, *testutil.FakeGH, *testutil.FakeKube) {
-	db := testutil.NewFakeDB()
+func schedTestApp() (*App, *testutil.FakeCIDB, *testutil.FakeGH, *testutil.FakeKube) {
+	db := testutil.NewFakeCIDB()
 	gh := &testutil.FakeGH{}
 	kube := testutil.NewFakeKube()
 	app := &App{
-		Config: internal.Config{Prod: false, RunnerPrefix: "rise-riscv-runner-staging-", RunnerGroup: "RISE RISC-V Runners (staging)"},
+		Config: internal.CIConfig{Config: internal.Config{Prod: false, RunnerPrefix: "rise-riscv-runner-staging-"}, RunnerGroup: "RISE RISC-V Runners (staging)"},
 		DB:     db, GH: gh, K8s: kube,
 	}
 	return app, db, gh, kube
@@ -159,8 +159,8 @@ func TestDemandMatch_LimitedCapacityPrefersLeastAllocatedEntity(t *testing.T) {
 	kube.SlotsByPool[scwKey] = 1
 	kube.ActiveByEntityByPool[scwKey] = map[int64]int{1: 1}
 	var provisioned internal.Entity
-	kube.OnProvisionRunner = func(_, _, _ string, _ internal.NodeSelector, entity internal.Entity) error {
-		provisioned = entity
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		provisioned = spec.Entity
 		return nil
 	}
 
@@ -196,8 +196,8 @@ func TestDemandMatch_FailedProvisionUpdatesLocalAllocation(t *testing.T) {
 	db.SetPoolDemand(2, nil, 1, 0)
 	kube.SlotsByPool[scwKey] = 2
 	var attempted []int64
-	kube.OnProvisionRunner = func(_, _, _ string, _ internal.NodeSelector, entity internal.Entity) error {
-		attempted = append(attempted, entity.ID)
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		attempted = append(attempted, spec.Entity.ID)
 		if len(attempted) == 1 {
 			return errors.New("boom")
 		}
@@ -225,8 +225,8 @@ func TestDemandMatch_SatisfiedDemandDoesNotConsumeCapacity(t *testing.T) {
 	db.SetPoolDemand(2, nil, 1, 0)
 	kube.SlotsByPool[scwKey] = 1
 	var provisioned int64
-	kube.OnProvisionRunner = func(_, _, _ string, _ internal.NodeSelector, entity internal.Entity) error {
-		provisioned = entity.ID
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		provisioned = spec.Entity.ID
 		return nil
 	}
 
@@ -290,8 +290,8 @@ func TestDemandMatch_CapacityFetchedOncePerPool(t *testing.T) {
 	}
 }
 
-// TestProvisionRunner_FailureMarksWorker locks invariant 9a9d611.
-func TestProvisionRunner_FailureMarksWorker(t *testing.T) {
+// TestProvisionCIRunner_FailureMarksWorker locks invariant 9a9d611.
+func TestProvisionCIRunner_FailureMarksWorker(t *testing.T) {
 	app, db, _, kube := schedTestApp()
 	db.Jobs = []internal.Job{{
 		JobID: 1, Status: "pending", Provider: "github",
@@ -301,7 +301,7 @@ func TestProvisionRunner_FailureMarksWorker(t *testing.T) {
 	}}
 	db.SetPoolDemand(1, nil, 1, 0)
 	kube.SlotsByPool[scwKey] = 1
-	kube.OnProvisionRunner = func(_, _, _ string, _ internal.NodeSelector, _ internal.Entity) error {
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
 		return errors.New("boom")
 	}
 
@@ -356,8 +356,8 @@ func TestDemandMatch_EntityAtMaxDoesNotBlockOthers(t *testing.T) {
 	db.EntityWorkerCnt[internal.PyTorchOrgID] = 20
 	kube.SlotsByPool[scwKey] = 1
 	var provisioned int64
-	kube.OnProvisionRunner = func(_, _, _ string, _ internal.NodeSelector, entity internal.Entity) error {
-		provisioned = entity.ID
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		provisioned = spec.Entity.ID
 		return nil
 	}
 
@@ -402,8 +402,8 @@ func TestDemandMatch_RateLimitedEntityBacksOffButOthersProceed(t *testing.T) {
 		return "jit", nil
 	}
 	provisioned := map[string]int{}
-	kube.OnProvisionRunner = func(_, _, _ string, _ internal.NodeSelector, e internal.Entity) error {
-		provisioned[e.Name]++
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		provisioned[spec.Entity.Name]++
 		return nil
 	}
 
@@ -460,7 +460,7 @@ func TestDemandMatch_GroupsPerProviderOnSameBoard(t *testing.T) {
 	if len(kube.ProvisionCalls) != 1 {
 		t.Fatalf("expected only the cloudv10x job provisioned, got %v", kube.ProvisionCalls)
 	}
-	if got := kube.ProvisionSelectors[kube.ProvisionCalls[0]]; got != cloudv {
+	if got := kube.CIRunnerSpecs[kube.ProvisionCalls[0]].Selector; got != cloudv {
 		t.Errorf("provisioned with selector %v, want %v", got, cloudv)
 	}
 }
@@ -486,7 +486,49 @@ func TestDemandMatch_FallbackSelectorForLegacyJob(t *testing.T) {
 	if len(kube.ProvisionCalls) != 1 {
 		t.Fatalf("expected one provision, got %v", kube.ProvisionCalls)
 	}
-	if got := kube.ProvisionSelectors[kube.ProvisionCalls[0]]; got != want {
+	if got := kube.CIRunnerSpecs[kube.ProvisionCalls[0]].Selector; got != want {
 		t.Errorf("provisioned with selector %v, want %v", got, want)
+	}
+}
+
+// TestProvisionCIRunner_PullPolicy: the default image is pre-cached by the device
+// plugin, so only other images need an Always pull to pick up new tags.
+func TestProvisionCIRunner_PullPolicy(t *testing.T) {
+	app, db, _, kube := schedTestApp()
+	app.Config.ImageUbuntu24 = "img24"
+	db.Jobs = []internal.Job{
+		{
+			JobID: 1, Status: "pending", Provider: "github",
+			EntityID: 1, EntityName: "e", EntityType: "Organization",
+			RepoFullName: "e/r", InstallationID: 9,
+			K8sSelector: scwSel, K8sImage: "img24",
+		},
+		{
+			JobID: 2, Status: "pending", Provider: "github",
+			EntityID: 1, EntityName: "e", EntityType: "Organization",
+			RepoFullName: "e/r", InstallationID: 9,
+			K8sSelector: scwSel, K8sImage: "custom",
+		},
+	}
+	db.SetPoolDemand(1, nil, 2, 0)
+	kube.SlotsByPool[scwKey] = 2
+	byImage := map[string]string{}
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		byImage[spec.Image] = spec.Name
+		return nil
+	}
+
+	if err := app.demandMatch(context.Background()); err != nil {
+		t.Fatalf("demandMatch: %v", err)
+	}
+	want := map[string]internal.PullPolicy{"img24": internal.PullIfNotPresent, "custom": internal.PullAlways}
+	for image, pp := range want {
+		name, ok := byImage[image]
+		if !ok {
+			t.Fatalf("no runner provisioned for image %q", image)
+		}
+		if got := kube.CIRunnerSpecs[name].PullPolicy; got != pp {
+			t.Errorf("image %q pull policy=%q want %q", image, got, pp)
+		}
 	}
 }
