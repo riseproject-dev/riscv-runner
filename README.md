@@ -1,7 +1,7 @@
 
-# RISE RISC-V Runners
+# RISC-V GitHub Runners
 
-[RISE RISC-V Runners](https://riscv-runners.riseproject.dev/) is a managed GitHub Actions runner service that executes CI/CD workflows on real RISC-V hardware. Install the GitHub App on your [organization](https://github.com/apps/rise-risc-v-runners) or [personal account](https://github.com/apps/rise-risc-v-runners-personal), set `runs-on: ubuntu-24.04-riscv` in your workflow, and your jobs run on dedicated RISC-V nodes with full Docker support. No emulation, no cross-compilation.
+The [RISC-V GitHub Runners](https://riscv-runners.riseproject.dev/) is a managed GitHub Actions runner service that executes CI/CD workflows on real RISC-V hardware. Install the GitHub App on your [organization](https://github.com/apps/rise-risc-v-runners) or [personal account](https://github.com/apps/rise-risc-v-runners-personal), set `runs-on: ubuntu-24.04-riscv` in your workflow, and your jobs run on dedicated RISC-V nodes with full Docker support. No emulation, no cross-compilation.
 
 [RISE](https://riseproject.dev/) provides the service free of charge for open source projects. The [documentation site](https://riscv-runners.riseproject.dev/) is the source of truth for users and operators.
 
