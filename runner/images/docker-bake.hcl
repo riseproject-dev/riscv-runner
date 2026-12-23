@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 
 # Pinned versions and targets for the shared base (Dockerfile.ubuntu) and the
-# workload images built on it (ci/). Values are rewritten by
+# workload images built on it (ci/, mcp/). Values are rewritten by
 # scripts/update-versions.py; hashes must be updated by hand.
 
 variable "REGISTRY" {
@@ -115,7 +115,7 @@ variable "OS_VERSION" {
 }
 
 group "default" {
-  targets = ["ci-ubuntu"]
+  targets = ["ci-ubuntu", "mcp-ubuntu"]
 }
 
 # Shared base for every workload. Never pushed: the workload targets below
@@ -140,4 +140,16 @@ target "ci-ubuntu" {
   platforms  = ["linux/riscv64"]
   args       = merge(COMMON_ARGS, OS_ARGS[os], { OS_VERSION = os })
   tags       = ["${REGISTRY}/ci/ubuntu-${os}:${TAG}"]
+}
+
+target "mcp-ubuntu" {
+  name       = "mcp-ubuntu-${replace(os, ".", "-")}"
+  matrix     = { os = OS_VERSION == "" ? keys(OS_ARGS) : [OS_VERSION] }
+  inherits   = ["docker-metadata-action"]
+  context    = "mcp"
+  contexts   = { base = "target:ubuntu-base-${replace(os, ".", "-")}" }
+  dockerfile = "Dockerfile.ubuntu"
+  platforms  = ["linux/riscv64"]
+  args       = merge(COMMON_ARGS, OS_ARGS[os], { OS_VERSION = os })
+  tags       = ["${REGISTRY}/mcp/ubuntu-${os}:${TAG}"]
 }

@@ -55,7 +55,7 @@ jobs:
       - run: docker run myapp
 ```
 
-See [the runner Dockerfile](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu) for the complete list and [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) for pinned versions.
+See [the runner base Dockerfile](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu) for the complete list and [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) for pinned versions.
 
 ## Runner lifecycle
 

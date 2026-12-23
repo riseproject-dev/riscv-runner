@@ -1,6 +1,6 @@
 # images
 
-Container images for RISC-V (`linux/riscv64`): the CI image runs GitHub Actions workflows on top of a shared base. Built natively on RISC-V hardware and pushed to the Scaleway Container Registry.
+Container images for RISC-V (`linux/riscv64`): the CI image runs GitHub Actions workflows, the MCP image is the machine handed to AI agents. Both build on one shared base. Built natively on RISC-V hardware and pushed to the Scaleway Container Registry.
 
 For the full image inventory (every preinstalled tool with its version), the build-and-deploy pipeline, image tags, and the version-sync script, see [Architecture — Container Images](https://riscv-runners.riseproject.dev/docs/architecture/images). This README covers only what a contributor working in `images/` needs to know.
 
@@ -10,15 +10,18 @@ For the full image inventory (every preinstalled tool with its version), the bui
 runner/images/
 ├── Dockerfile.ubuntu              Shared base: tools and Docker, no entrypoint (all versions passed as build args)
 ├── start-dockerd.sh               Shared: starts containerd and dockerd, stays in the foreground until SIGTERM
-├── docker-bake.hcl                Targets (base, CI) per Ubuntu release and every pinned version/checksum
+├── docker-bake.hcl                Targets (base, CI, MCP) per Ubuntu release and every pinned version/checksum
 ├── Dockerfile.kube-proxy          Multi-architecture Kubernetes kube-proxy image
 ├── Dockerfile.pause               Multi-architecture Kubernetes pause image
-└── ci/
-    ├── Dockerfile.ubuntu          FROM base + GitHub Actions runner
-    └── entrypoint.sh              PID-1 entrypoint: start-dockerd.sh, then run.sh --jitconfig "$RUNNER_JITCONFIG"
+├── ci/
+│   ├── Dockerfile.ubuntu          FROM base + GitHub Actions runner
+│   └── entrypoint.sh              PID-1 entrypoint: start-dockerd.sh, then run.sh --jitconfig "$RUNNER_JITCONFIG"
+└── mcp/
+    ├── Dockerfile.ubuntu          FROM base + sshd + the entrypoint binary
+    └── entrypoint/                Go module: Docker, loopback sshd, reverse tunnel to the jumpbox, lease pulses
 ```
 
-The CI target takes the base through a `target:` context (`FROM base`).
+The CI and MCP targets take the base through a `target:` context (`FROM base`). Build them in one bake invocation so both images carry identical base layers.
 
 Companion files outside `runner/images/`:
 
@@ -31,7 +34,7 @@ Companion files outside `runner/images/`:
 
 ```sh
 docker buildx bake ci-ubuntu-24-04             # CI image; or ci-ubuntu-26-04; no target builds every image
-OS_VERSION=24.04 docker buildx bake            # every 24.04 image, as CI does
+OS_VERSION=24.04 docker buildx bake            # CI and MCP 24.04 images on one shared base, as CI does
 docker buildx bake --print ci-ubuntu-26-04     # show the resolved build args
 TAG=dev docker buildx bake                     # override the :local tag
 docker buildx bake ci-ubuntu-24-04 --set ci-ubuntu-24-04.args.GO124_VERSION=1.24.14
@@ -62,6 +65,10 @@ docker buildx build \
   --push \
   .
 ```
+
+## MCP entrypoint
+
+`mcp/entrypoint/` is its own Go module (only dependency: `golang.org/x/crypto`). Run `go vet ./...`, `gofmt -l .` and `go test -race ./...` there. `TestRunWithRealSSHD` drives the whole entrypoint against OpenSSH and skips when `/usr/sbin/sshd` is missing.
 
 ## Updating pinned versions
 

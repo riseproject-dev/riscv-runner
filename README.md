@@ -29,7 +29,7 @@ This is a monorepo containing every component of the service.
 |------|-----------|------------------|
 | [`website/`](website) | Jekyll documentation site, deployed to [riscv-runners.riseproject.dev](https://riscv-runners.riseproject.dev/) | [`website/CLAUDE.md`](website/CLAUDE.md) |
 | [`control-plane/`](control-plane) | GitHub App webhook handler (`ghfe`) and demand-matching scheduler (Go) | [`control-plane/README.md`](control-plane/README.md) |
-| [`runner/images/`](runner/images) | Runner container image (Ubuntu + the standard CI tool set), built on `linux/riscv64` | [`runner/images/README.md`](runner/images/README.md) |
+| [`runner/images/`](runner/images) | Runner container images (Ubuntu + the standard CI tool set) for the CI and MCP workloads, built on `linux/riscv64` | [`runner/images/README.md`](runner/images/README.md) |
 | [`runner/device-plugin/`](runner/device-plugin) | Kubernetes device plugin: node labelling and exclusive-access scheduling for RISC-V nodes (Go) | [`runner/device-plugin/README.md`](runner/device-plugin/README.md) |
 | [`scripts/`](scripts) | Operator scripts (Scaleway provisioning, runner health probe, install-trace CLI, version sync) | — |
 | [`.github/`](.github) | Workflows, dependabot config | — |
@@ -58,7 +58,7 @@ Full reference: [Architecture — Webhook Handler](https://riscv-runners.risepro
 
 ### `images/`
 
-Single unified runner image based on Ubuntu, built for `linux/riscv64`. Includes the [GitHub Actions Runner for RISC-V](https://github.com/riseproject-dev/github-actions-runner), the standard set of language runtimes and CI tools, and a Docker-in-Docker daemon. Pinned tool versions live in [`runner/images/versions-map.json`](runner/images/versions-map.json) and are weekly-refreshed against [`actions/runner-images`](https://github.com/actions/runner-images).
+A shared Ubuntu base image, built for `linux/riscv64`, with the standard set of language runtimes and CI tools and a Docker-in-Docker daemon. The CI image adds the [GitHub Actions Runner for RISC-V](https://github.com/riseproject-dev/github-actions-runner) (`runner/images/ci/`); the MCP image adds `sshd` and an entrypoint that tunnels it to the jumpbox (`runner/images/mcp/`). Pinned tool versions live in [`runner/images/versions-map.json`](runner/images/versions-map.json) and are weekly-refreshed against [`actions/runner-images`](https://github.com/actions/runner-images).
 
 Full reference: [Architecture — Container Images](https://riscv-runners.riseproject.dev/docs/architecture/images).
 
