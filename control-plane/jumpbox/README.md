@@ -34,7 +34,7 @@ The VM authenticates to Secret Manager with an API key stored in the server's `s
    echo "riscv_runner_jb_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"   # once per stage
    ```
 
-   If you recreate a secret, update its ID in `cloud-init.yaml`. Set the public line of `jumpbox_host_key.pub` as `MCP_JB_HOST_KEYS` and `printf %s <token> | sha256sum | cut -d' ' -f1` as `MCP_JB_TOKEN_SHA256` in each GitHub environment, and publish the public key on the website. Then delete the local files.
+   If you recreate a secret, update its ID in `cloud-init.yaml`. Set the public line of `jumpbox_host_key.pub` as `MCP_JB_HOST_KEYS` in each GitHub environment (deploys derive `MCP_JB_TOKEN_SHA256` from the token secrets, so update their IDs in `deploy-control-plane.yml` too), and publish the public key on the website. Then delete the local files.
 
 2. Fill in the `mcp` URLs in `/etc/jumpbox/jumpbox.env` inside `cloud-init.yaml`.
 

@@ -109,24 +109,78 @@ The CLI renders a chronological table with rule-based diagnosis hints. Common di
 Both apps share `GHAPP_WEBHOOK_SECRET`. Each app has its own RSA private key (`GHAPP_ORG_PRIVATE_KEY`, `GHAPP_PERSONAL_PRIVATE_KEY`).
 
 1. Generate a new private key in the GitHub App settings page (`Generate a private key`). GitHub serves the old and new key in parallel during the rotation window.
-2. Update the matching repository secret in `Settings → Secrets and variables → Actions → New repository secret`. Use the `prod` or `staging` environment as appropriate.
+2. Add the new key as a new version of the matching Scaleway Secret Manager secret (see [Required secrets](#required-secrets)). Deploys read the latest enabled version, so the secret ID in the workflow does not change.
 3. Redeploy `ghfe` and `scheduler`: trigger `Deploy Container` from the Actions tab, selecting the environment.
 4. Confirm in `/usage` that new jobs continue to be picked up.
 5. Delete the old key in the GitHub App settings once you have verified the new one works.
 
 ## Required secrets
 
+Deploys read most secrets from Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) by ID, through the [`scw-secrets`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/actions/scw-secrets/action.yml) action. The `SCW_SECRET_KEY` it authenticates with needs `SecretManagerSecretAccess` on the project. To rotate one, add a version to the Scaleway secret; to replace one, update its ID in the workflow.
+
+| Secret | Scaleway secret | Used by | Purpose |
+|---|---|---|---|
+| `GHAPP_WEBHOOK_SECRET` | `rise-riscv-runner-ghapp-webhook-secret` | `ghfe` runtime | HMAC secret shared by both GitHub Apps |
+| `GHAPP_ORG_PRIVATE_KEY` | `rise-riscv-runner-ghapp-org-private-key` | `ghfe`, `scheduler` runtime | RSA private key for the org App (PEM) |
+| `GHAPP_PERSONAL_PRIVATE_KEY` | `rise-riscv-runner-ghapp-personal-private-key` | `ghfe`, `scheduler` runtime | RSA private key for the personal App (PEM) |
+| `K8S_KUBECONFIG` | `rise-riscv-runner-kubeconfig-gh-app` | `scheduler`, `mcp` runtime | Kubeconfig with `edit` access |
+| `K8S_KUBECONFIG` | `rise-riscv-runner-kubeconfig-gh-deploy` | image and device-plugin deploys | Kubeconfig with cluster-admin access |
+| `POSTGRES_URL` | `rise-riscv-runner-postgres-url` | `ghfe`, `scheduler`, `mcp` runtime | DSN, e.g. `postgresql://user:pass@host:5432/db?sslmode=require` |
+| `TRACE_API_SECRET` | `rise-riscv-runner-trace-api-secret` | `ghfe`, `trace_installation.py` | Bearer token for `/trace/*` endpoints |
+| `MCP_JB_TOKEN_SHA256` | `rise-riscv-runner-jumpbox-{prod,staging}-mcp-token` | `mcp` runtime | Hashed in CI from that stage's jumpbox token |
+
+These stay as GitHub Actions secrets:
+
 | Secret | Used by | Purpose |
 |---|---|---|
-| `SCW_SECRET_KEY` | `deploy-control-plane.yml`, `deploy-runner.yml` | Scaleway API key for registry login and `serverless deploy` |
-| `GHAPP_WEBHOOK_SECRET` | `ghfe` runtime | HMAC secret shared by both GitHub Apps |
-| `GHAPP_ORG_PRIVATE_KEY` | `ghfe`, `scheduler` runtime | RSA private key for the org App (PEM) |
-| `GHAPP_PERSONAL_PRIVATE_KEY` | `ghfe`, `scheduler` runtime | RSA private key for the personal App (PEM) |
-| `K8S_KUBECONFIG` | `scheduler` runtime, image and device-plugin deploys | Kubeconfig with `edit` (scheduler) or cluster-admin (deploys) access |
-| `POSTGRES_URL` | `ghfe`, `scheduler` runtime | DSN, e.g. `postgresql://user:pass@host:5432/db?sslmode=require` |
-| `TRACE_API_SECRET` | `ghfe`, `trace_installation.py` | Bearer token for `/trace/*` endpoints |
+| `SCW_SECRET_KEY` | `deploy-control-plane.yml`, `deploy-runner.yml` | Scaleway API key for Secret Manager and `serverless deploy` |
 | `RISEPROJECT_GHA_TESTING_APP_CLIENT_ID`, `RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY` | `deploy-runner.yml` (`test-runner`) | GitHub App with `administration: write` on this repository, to register the smoke-test runner (the client id can also be a variable) |
-| `RISCV_RUNNER_SAMPLE_ACCESS_TOKEN` | `deploy-control-plane.yml` | PAT for triggering the sample workflow on staging deploy |
+| `RISCV_RUNNER_SAMPLE_ACCESS_TOKEN`, `RISCV_RUNNER_SAMPLE_STAGING_ACCESS_TOKEN` | both deploy workflows | PATs for triggering the sample workflow after a prod or staging deploy |
+
+## Rotating the Scaleway API key
+
+CI authenticates to Scaleway with an API key of the `RISC-V Runners (App)` IAM application (`6181e0c1-45c5-4a94-8fe4-389deabd5b58`). Secret Manager keeps the source copy in `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`), as one entry mapping the access key to the secret key. GitHub holds the secret key as the repository secret `SCW_SECRET_KEY`.
+
+1. Note the access key in use, so you can delete it once the new one works:
+
+   ```sh
+   scw iam api-key list bearer-id=6181e0c1-45c5-4a94-8fe4-389deabd5b58
+   ```
+
+   This lists access keys only, never secrets.
+
+2. Create the new key, store it in Secret Manager, then in GitHub, in one shell. The secret goes through a private tmpfs file and is never printed:
+
+   ```sh
+   (
+       set -euo pipefail
+       umask 077
+       f=$(mktemp -p /dev/shm)
+       v=$(mktemp -p /dev/shm)
+       trap 'rm -f "$f" "$v"' EXIT
+       scw iam api-key create application-id=6181e0c1-45c5-4a94-8fe4-389deabd5b58 \
+           default-project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 description=riscv-runner-ci \
+           -o json > "$f"
+       jq -c '{(.access_key): .secret_key}' "$f" > "$v"
+       scw secret version create 8e2b3847-2788-4d2d-9c63-7435f09e2249 region=fr-par \
+           data=@"$v" disable-previous=true -o json | jq -r '"secret version \(.revision)"'
+       jq -j .secret_key "$f" | gh secret set SCW_SECRET_KEY --repo riseproject-dev/riscv-runner
+       jq -r '"new access key \(.access_key)"' "$f"
+   )
+   ```
+
+3. Rerun a deploy (`Deploy Control Plane` or `Deploy Runner`) and check that it fetches its secrets and deploys.
+4. Delete the old key: `scw iam api-key delete <old access key>`.
+
+If `gh secret set` fails, the new key is already in Secret Manager: fetch it from there straight into GitHub instead of creating another one:
+
+```sh
+scw secret version access 8e2b3847-2788-4d2d-9c63-7435f09e2249 revision=latest_enabled region=fr-par -o json \
+    | jq -r .data | base64 -d | jq -j 'to_entries[0].value' \
+    | gh secret set SCW_SECRET_KEY --repo riseproject-dev/riscv-runner
+```
+
+Do not run `scw secret version access` on this secret without such a pipe: it prints the key.
 
 ## Build a runner image locally
 

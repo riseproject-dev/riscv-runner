@@ -462,10 +462,17 @@ jobs:
             -t ghcr.io/${{ github.repository }}/device-plugin:staging \
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
+      - name: Fetch secrets from Scaleway Secret Manager
+        uses: ./.github/actions/scw-secrets
+        with:
+          scw-secret-key: ${{ secrets.SCW_SECRET_KEY }}
+          secrets: |
+            K8S_KUBECONFIG=a37829b7-3482-4615-86a2-745c8d740aab
+
       - name: Set up kubeconfig
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
+          printf '%s\n' "$K8S_KUBECONFIG" > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
@@ -548,10 +555,17 @@ jobs:
             -t ghcr.io/${{ github.repository }}/device-plugin:prod \
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
+      - name: Fetch secrets from Scaleway Secret Manager
+        uses: ./.github/actions/scw-secrets
+        with:
+          scw-secret-key: ${{ secrets.SCW_SECRET_KEY }}
+          secrets: |
+            K8S_KUBECONFIG=a37829b7-3482-4615-86a2-745c8d740aab
+
       - name: Set up kubeconfig
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
+          printf '%s\n' "$K8S_KUBECONFIG" > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
