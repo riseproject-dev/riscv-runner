@@ -62,7 +62,7 @@ type lookupResponse struct {
 	Keys map[string]internal.MCPKeyBinding `json:"keys"`
 }
 
-// handleLookup serves C2. The JB fails closed on any non-200, so errors
+// handleLookup serves the jumpbox key lookup. The jumpbox fails closed on any non-200, so errors
 // here only ever deny access.
 func (a *App) handleLookup(w http.ResponseWriter, r *http.Request) {
 	tok := bearerToken(r)
@@ -99,7 +99,7 @@ type runnerResponse struct {
 	HardDeadline  string `json:"hard_deadline"`
 }
 
-// handleRunner serves C3 /ready (pulse=false) and /pulse (pulse=true). The
+// handleRunner serves the pod readiness API: /ready (pulse=false) and /pulse (pulse=true). The
 // pod token alone identifies the machine.
 func (a *App) handleRunner(pulse bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

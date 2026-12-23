@@ -26,7 +26,7 @@ const (
 	MCPMachineFailed       MCPMachineStatus = "failed"
 )
 
-// Active machines are the only ones whose keys the JB may accept.
+// Active machines are the only ones whose keys the jumpbox may accept.
 func (s MCPMachineStatus) Active() bool {
 	return s == MCPMachineProvisioning || s == MCPMachineReady
 }
@@ -64,7 +64,7 @@ var MCPMachineConfigs = []MCPMachineConfig{
 	},
 }
 
-// Secret file names inside the RVM pod's secret volume (contract C4).
+// Secret file names inside the MCP pod secret volume.
 const (
 	MCPSecretPodKey             = "pod_key"
 	MCPSecretPodToken           = "pod_token"
@@ -114,7 +114,7 @@ func (m MCPMachine) LogValue() slog.Value {
 	)
 }
 
-// MCPKeyRole is the role a fingerprint plays on the jumpbox (contract C2).
+// MCPKeyRole is the role a fingerprint plays on the jumpbox.
 type MCPKeyRole string
 
 const (
@@ -137,14 +137,14 @@ var (
 	ErrMCPMachineNotActive = errors.New("machine not active")
 )
 
-// MCPRunnerSpec is an MCP runner pod: the shared shape plus the C4 env and
+// MCPRunnerSpec is an MCP runner pod: the shared shape plus the pod env and
 // the secret volume.
 type MCPRunnerSpec struct {
 	RunnerSpec
 	HardDeadline time.Time
 	JBAddr       string
 	ASURL        string
-	// Secret holds the C4 secret files keyed by file name.
+	// Secret holds the pod secret files keyed by file name.
 	Secret map[string][]byte
 }
 
@@ -441,7 +441,7 @@ func (d *pgMCPDB) WithClaimedMachines(ctx context.Context, fn func(ctx context.C
 var _ MCPDB = (*pgMCPDB)(nil)
 
 // ProvisionMCPRunner creates an MCP runner pod from the shared shape plus the
-// C4 env and secret volume, then its Secret owner-referenced to the pod so
+// pod env and secret volume, then its Secret owner-referenced to the pod so
 // Kubernetes deletes both together. The pod waits in ContainerCreating until
 // the Secret exists.
 func (k *K8sClient) ProvisionMCPRunner(ctx context.Context, spec MCPRunnerSpec) error {

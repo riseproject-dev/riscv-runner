@@ -31,8 +31,17 @@ type Config struct {
 	MachineConfigs []internal.MCPMachineConfig
 }
 
-// JBAddr is the host:port the RVM pods dial.
+// JBAddr is the jumpbox host:port the MCP pods dial.
 func (c Config) JBAddr() string { return net.JoinHostPort(c.JBHost, strconv.Itoa(c.JBPort)) }
+
+// DefaultJBAddr is this stage's listener on the jumpbox. Each listener looks
+// keys up in its own stage's mcp service, so stages never share one.
+func (c Config) DefaultJBAddr() string {
+	if c.Prod {
+		return "jumpbox.riseproject.dev:2022"
+	}
+	return "jumpbox.riseproject.dev:2222"
+}
 
 // DefaultRunnerImage is the image the device plugin pre-caches on every node.
 func (c Config) DefaultRunnerImage() string {
@@ -49,7 +58,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	jbTokenHash := env.Required("MCP_JB_TOKEN_SHA256")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
-	jbAddr := env.Optional("MCP_JB_ADDR", "jumpbox.riseproject.dev:22")
+	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
 	if err := env.Err(); err != nil {
 		return Config{}, err

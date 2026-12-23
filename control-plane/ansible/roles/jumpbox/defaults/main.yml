@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+jumpbox_image: ghcr.io/riseproject-dev/riscv-runner/jumpbox:prod
+jumpbox_auto_update: true
+jumpbox_log_level: INFO
+
+# One process serves every stage listed here, each on its own port and
+# backed by that stage's mcp service.
+jumpbox_stages:
+  prod:
+    listen: "0.0.0.0:2022"
+    mcp_url: "{{ jumpbox_prod_mcp_url }}"
+    mcp_token: "{{ jumpbox_prod_mcp_token }}"
+  staging:
+    listen: "0.0.0.0:2222"
+    mcp_url: "{{ jumpbox_staging_mcp_url }}"
+    mcp_token: "{{ jumpbox_staging_mcp_token }}"

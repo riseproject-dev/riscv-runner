@@ -114,7 +114,7 @@ func (e *testEnv) client(t *testing.T, token string, opts *mcp.ClientOptions) *m
 }
 
 // call runs a tool and decodes its structuredContent into out. It returns
-// the C1 error code, or "" on success.
+// the tool error code, or "" on success.
 func call(t *testing.T, cs *mcp.ClientSession, tool string, args any, out any) string {
 	t.Helper()
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -158,7 +158,7 @@ func (e *testEnv) postJSON(t *testing.T, path, token string, body any) *http.Res
 	return resp
 }
 
-// bootPods plays the RVM side: once a pod is created it calls /ready with
+// bootPods plays the pod side: once a pod is created it calls /ready with
 // the token from its secret, like rise-riscv-runner-entrypoint.
 func (e *testEnv) bootPods(t *testing.T) {
 	t.Helper()
@@ -267,7 +267,7 @@ func TestMCP_AllocateLifecycle(t *testing.T) {
 		t.Errorf("known_hosts lacks pod host key:\n%s", conn.KnownHosts)
 	}
 	if !strings.Contains(conn.KnownHosts, "jumpbox.example "+e.app.Config.JBHostKeys[0]+"\n") {
-		t.Errorf("known_hosts lacks JB key:\n%s", conn.KnownHosts)
+		t.Errorf("known_hosts lacks jumpbox key:\n%s", conn.KnownHosts)
 	}
 
 	m := e.db.Machine(out.MachineID)
@@ -413,7 +413,7 @@ func TestMCP_AllocatePodFailedWhileProvisioning(t *testing.T) {
 	}
 }
 
-// --- C2 ---
+// --- Jumpbox key lookup ---
 
 func TestLookup_Contract(t *testing.T) {
 	e := newTestEnv(t)
@@ -456,7 +456,7 @@ func TestLookup_Contract(t *testing.T) {
 	}
 }
 
-// --- C3 ---
+// --- Pod readiness API ---
 
 func TestRunnerAPI_Contract(t *testing.T) {
 	e := newTestEnv(t)
@@ -547,7 +547,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.KeyType != "rsa-4096" || cfg.JBAddr() != "jumpbox.riseproject.dev:22" || cfg.PublicURL != "https://as.example" ||
+	if cfg.KeyType != "rsa-4096" || cfg.JBAddr() != "jumpbox.riseproject.dev:2022" || cfg.PublicURL != "https://as.example" ||
 		internal.MCPSchema(cfg.PostgresSchema) != "mcp-prod" || cfg.RunnerPrefix != "rise-riscv-runner-" ||
 		cfg.RunnerImage != "ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:prod" {
 		t.Errorf("cfg = %+v", cfg)
@@ -555,6 +555,17 @@ func TestLoadConfig(t *testing.T) {
 	if len(cfg.JBHostKeys) != 1 || cfg.JBHostKeys[0] != hostKey {
 		t.Errorf("host keys = %q", cfg.JBHostKeys)
 	}
+
+	env["PROD"] = "false"
+	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil || cfg.JBAddr() != "jumpbox.riseproject.dev:2222" {
+		t.Errorf("staging JB addr = %q, %v", cfg.JBAddr(), err)
+	}
+	env["MCP_JB_ADDR"] = "jb.example:2222"
+	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil || cfg.JBAddr() != "jb.example:2222" {
+		t.Errorf("explicit JB addr = %q, %v", cfg.JBAddr(), err)
+	}
+	delete(env, "MCP_JB_ADDR")
+	env["PROD"] = "true"
 
 	for k, v := range map[string]string{
 		"MCP_SSH_KEY_TYPE":    "dsa",

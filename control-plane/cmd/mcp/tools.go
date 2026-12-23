@@ -19,7 +19,7 @@ import (
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
 
-// C1 error codes.
+// Tool error codes.
 const (
 	codeUnauthorized  = "unauthorized"
 	codeUnknownConfig = "unknown_config"
@@ -37,7 +37,7 @@ const (
 
 var machineIDRe = regexp.MustCompile(`^rise-riscv-runner-(staging-)?[a-z0-9]{9}$`)
 
-// toolError is a C1 error. Anything else a tool returns is reported as
+// toolError is a tool error. Anything else a tool returns is reported as
 // "internal" without its message, which may hold infrastructure details.
 type toolError struct {
 	Code    string `json:"code"`

@@ -128,6 +128,21 @@ jobs:
             ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
           push: ${{ env.PUSH_IMAGES == 'true' }}
 
+      - name: Build jumpbox image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          platforms: linux/amd64
+          context: control-plane
+          file: control-plane/Dockerfile
+          target: jumpbox
+          tags: ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: |
+            type=gha,scope=docker
+          cache-to: |
+            ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
+          push: ${{ env.PUSH_IMAGES == 'true' }}
+
   deploy-staging:
     if: github.repository_owner == 'riseproject-dev' && github.ref_name == github.event.repository.default_branch
     name: "deploy to staging"
@@ -171,6 +186,12 @@ jobs:
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}/mcp:staging \
             ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
+
+      - name: Tag jumpbox image for staging
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/jumpbox:staging \
+            ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
       - name: Deploy to Scaleway
         working-directory: control-plane
@@ -243,6 +264,12 @@ jobs:
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}/mcp:prod \
             ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
+
+      - name: Tag jumpbox image for prod
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/jumpbox:prod \
+            ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
       - name: Deploy to Scaleway
         working-directory: control-plane

@@ -1,10 +1,11 @@
 # control-plane
 
-GitHub App webhook handler (`ghfe`), demand-matching scheduler, and the MCP allocation service (`mcp`). Three Go binaries deployed together as Scaleway Container Functions.
+GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocation service (`mcp`), and the SSH jumpbox (`jumpbox`). The first three are deployed together as Scaleway Container Functions; the jumpbox runs on a Scaleway Instance, because Serverless Containers carry HTTP only.
 
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
 - `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods. Serves `/usage`, `/history`, `/jobs`, `/workers`, `/stats/weekly-usage`.
 - `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
+- `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
 
 Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
 
@@ -19,7 +20,8 @@ control-plane/
 ├── cmd/
 │   ├── ghfe/                webhook handler, /setup/*, /trace/*, health
 │   ├── scheduler/           reconciler (5 phases), demand match, /usage, /history, /jobs, /workers, /stats/weekly-usage
-│   └── mcp/                 MCP allocation service: MCP tools, jumpbox and pod APIs, reaper
+│   ├── mcp/                 MCP allocation service: MCP tools, jumpbox and pod APIs, reaper
+│   └── jumpbox/             SSH jumpbox: pod tunnels, agent forwarding, revocation sweep
 ├── internal/
 │   ├── constants.go         shared constants, boards, providers, shared Config, RandSuffix
 │   ├── contract.go          every interface (CIDB, MCPDB, GitHubClient, KubeClient) and shared pod types
@@ -31,11 +33,12 @@ control-plane/
 │   ├── ci.go                CI types, constants and CIConfig; CIDB on prod/staging; ProvisionCIRunner
 │   ├── mcp.go               MCP types and constants; MCPDB on mcp-{prod,staging}; ProvisionMCPRunner
 │   └── testutil/            in-memory fakes: fakes.go (FakeKube), ci_fakes.go, mcp_fakes.go
-├── Dockerfile               multi-stage build producing the ghfe, scheduler and mcp images
+├── ansible/                 Ansible playbook that deploys the jumpbox VM
+├── Dockerfile               multi-stage build producing the ghfe, scheduler, mcp and jumpbox images
 └── serverless.yml           Scaleway Serverless deployment manifest
 ```
 
-External dependencies: `github.com/golang-jwt/jwt/v5`, `github.com/jackc/pgx/v5`, `k8s.io/client-go`, `github.com/modelcontextprotocol/go-sdk`, `golang.org/x/crypto/ssh`.
+External dependencies: `github.com/golang-jwt/jwt/v5`, `github.com/jackc/pgx/v5`, `k8s.io/client-go`, `github.com/modelcontextprotocol/go-sdk`, `golang.org/x/crypto/ssh`, `golang.org/x/time/rate`.
 
 Test infrastructure lives in `internal/testutil/`: in-memory fakes for the interfaces declared in `internal/contract.go`. Tests in `cmd/*` use those fakes; no live PostgreSQL, GitHub API, or Kubernetes cluster is required.
 
@@ -68,7 +71,7 @@ docker buildx build \
   -f Dockerfile .
 ```
 
-The `Dockerfile` produces three binaries on top of `gcr.io/distroless/base-debian13`. CGO is disabled. The Scaleway deploy targets `linux/amd64`.
+The `Dockerfile` produces four binaries on top of `gcr.io/distroless/base-debian13`. CGO is disabled. The Scaleway deploy targets `linux/amd64`.
 
 ## Configuration
 
@@ -95,19 +98,35 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_JB_TOKEN_SHA256` | yes | Hex SHA-256 of the jumpbox bearer token for `/jb/v1/lookup` |
 | `MCP_JB_HOST_KEYS` | yes | Jumpbox host public keys, one `authorized_keys` line each; copied into agent `known_hosts` and the pod secret |
 | `MCP_PUBLIC_URL` | yes | Base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL` |
-| `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `jumpbox.riseproject.dev:22`) |
+| `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `jumpbox.riseproject.dev:2022` in prod, `jumpbox.riseproject.dev:2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, `ed25519`, `ecdsa-p256`/`p384`/`p521` (default `rsa-4096`) |
-| `MCP_RUNNER_IMAGE` | no | RVM image (default `ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:{prod,staging}`) |
+| `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
 The machine configs offered to agents are the `MCPMachineConfigs` table in [`internal/mcp.go`](internal/mcp.go).
+
+`jumpbox` serves every configured stage from one process, each on its own listener and backed by that stage's `mcp`. A stage is enabled when its `JUMPBOX_<STAGE>_MCP_URL` is set (`<STAGE>` is `PROD` or `STAGING`). It reads:
+
+| Variable | Required | Purpose |
+|---|:-:|---|
+| `JUMPBOX_HOST_KEYS_PEM` | yes | One or more OpenSSH PEM private keys, concatenated (any type; several during a key migration), shared by all stages. Their public halves go in `MCP_JB_HOST_KEYS` |
+| `JUMPBOX_<STAGE>_MCP_URL` | per stage | Base URL of that stage's `mcp` |
+| `JUMPBOX_<STAGE>_MCP_TOKEN` | per stage | `riscv_runner_jb_...` bearer token; its SHA-256 is that stage's `MCP_JB_TOKEN_SHA256` |
+| `JUMPBOX_<STAGE>_LISTEN_ADDR` | no | Listen address (default `0.0.0.0:2022` for prod, `0.0.0.0:2222` for staging) |
+| `LOGLEVEL` | no | As above |
+
+`JUMPBOX_HOST_KEYS_PEM_FILE` and `JUMPBOX_<STAGE>_MCP_TOKEN_FILE` name files to read instead; set only one of each pair. The VM deployment uses them to read systemd credentials.
+
+`TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
 
 `TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise.
 
 ## Deploy
 
-Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes both images to the Scaleway registry, runs `npx serverless deploy --stage=staging`, triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
+Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes the images, runs `npx serverless deploy --stage=staging`, triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
 
 The Scaleway deployment spec is [`serverless.yml`](serverless.yml). The `scheduler` container is pinned to `minScale=1 maxScale=1` so the `LOCK TABLE workers` invariant is trivially preserved.
+
+The workflow builds and tags the `jumpbox` image (`ghcr.io/riseproject-dev/riscv-runner/jumpbox:{staging,prod}`). One VM runs it as a single Podman Quadlet service serving both stages, deployed with Ansible and updated by `podman auto-update`; see [`ansible/`](ansible/README.md).
 
 ## Further reading
 

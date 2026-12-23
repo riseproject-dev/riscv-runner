@@ -15,7 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-// TestProvisionMCPRunner_Shape checks the C4 contract: the shared runner shape, the
+// TestProvisionMCPRunner_Shape checks the MCP pod spec: the shared runner shape, the
 // MCP labels and env, and the Secret owned by the pod.
 func TestProvisionMCPRunner_Shape(t *testing.T) {
 	cs := fake.NewSimpleClientset()

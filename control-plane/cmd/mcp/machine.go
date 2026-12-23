@@ -13,11 +13,11 @@ import (
 
 const podLoginUser = "runner"
 
-// knownHostsFile is shared by every machine so one file pins the JB and
+// knownHostsFile is shared by every machine so one file pins the jumpbox and
 // all pods.
 const knownHostsFile = "~/.ssh/rise-riscv-runner_known_hosts"
 
-// Machine is the C1 output object.
+// Machine is the machine object returned by the MCP tools.
 type Machine struct {
 	MachineID     string  `json:"machine_id" jsonschema:"machine handle, also the SSH host name"`
 	Config        string  `json:"config"`

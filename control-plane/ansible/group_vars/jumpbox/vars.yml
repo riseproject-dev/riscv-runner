@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+jumpbox_prod_mcp_url: https://<prod mcp host>
+jumpbox_staging_mcp_url: https://<staging mcp host>
+
+# Secrets live in group_vars/jumpbox/vault.yml (gitignored), encrypted with
+# ansible-vault; see vault.example.yml.
+jumpbox_host_keys: "{{ vault_jumpbox_host_keys }}"
+jumpbox_prod_mcp_token: "{{ vault_jumpbox_prod_mcp_token }}"
+jumpbox_staging_mcp_token: "{{ vault_jumpbox_staging_mcp_token }}"

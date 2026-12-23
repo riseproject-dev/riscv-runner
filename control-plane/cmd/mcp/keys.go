@@ -100,7 +100,7 @@ func authorizedKey(pub ssh.PublicKey) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 }
 
-// newBearerToken returns a prefixed token and the SHA-256 the AS stores.
+// newBearerToken returns a prefixed token and the SHA-256 the mcp service stores.
 func newBearerToken(prefix string) (string, []byte, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
