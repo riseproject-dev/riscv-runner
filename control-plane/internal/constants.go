@@ -25,6 +25,7 @@ const (
 	PyTorchOrgID            int64 = 21003710  // github.com/pytorch
 	GGMLOrgID               int64 = 134263123 // github.com/ggml-org (for llama.cpp)
 	RuyiAIOrgID             int64 = 257673382 // github.com/RuyiAI-Stack
+	BuddyCompilerOrgID      int64 = 83105746  // github.com/buddy-compiler
 	CondaForgeOrgID         int64 = 11897326  // github.com/conda-forge
 	NumpyOrgID              int64 = 288276    // github.com/numpy
 	LuhenryUserID           int64 = 660779    // github.com/luhenry
@@ -121,22 +122,22 @@ func LabelRoutes(cfg Config) []LabelRoute {
 			Image:     cfg.ImageUbuntu24,
 		},
 		{
-			// [ubuntu-24.04-riscv-rva23-xlarge], entity: RuyiAI-Stack, riseproject-dev
-			EntityIDs: []int64{RuyiAIOrgID, RiseprojectDevOrgID},
+			// [ubuntu-24.04-riscv-rva23-xlarge], entity: RuyiAI-Stack, buddy-compiler, riseproject-dev
+			EntityIDs: []int64{RuyiAIOrgID, BuddyCompilerOrgID, RiseprojectDevOrgID},
 			Labels:    []string{GitHubLabelUbuntu24RVA23XLarge},
 			Selector:  NodeSelector{Board: BoardSpacemitV100, Provider: ProviderISCAS},
 			Image:     cfg.ImageUbuntu24,
 		},
 		{
-			// [ubuntu-24.04-riscv-rva23], entity: RuyiAI-Stack, riseproject-dev
-			EntityIDs: []int64{RuyiAIOrgID, RiseprojectDevOrgID},
+			// [ubuntu-24.04-riscv-rva23], entity: RuyiAI-Stack, buddy-compiler, riseproject-dev
+			EntityIDs: []int64{RuyiAIOrgID, BuddyCompilerOrgID, RiseprojectDevOrgID},
 			Labels:    []string{GitHubLabelUbuntu24RVA23},
 			Selector:  NodeSelector{Board: BoardSpacemitK3, Provider: ProviderISCAS},
 			Image:     cfg.ImageUbuntu24,
 		},
 		{
-			// [ubuntu-24.04-riscv-rvv], entity: RuyiAI-Stack
-			EntityIDs: []int64{RuyiAIOrgID},
+			// [ubuntu-24.04-riscv-rvv], entity: RuyiAI-Stack, buddy-compiler, riseproject-dev
+			EntityIDs: []int64{RuyiAIOrgID, BuddyCompilerOrgID, RiseprojectDevOrgID},
 			Labels:    []string{GitHubLabelUbuntu24RVV},
 			Selector:  NodeSelector{Board: BoardSpacemitK1, Provider: ProviderISCAS},
 			Image:     cfg.ImageUbuntu24,
