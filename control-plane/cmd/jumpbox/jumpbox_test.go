@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -73,7 +72,7 @@ func (f *fakeLookup) setErr(err error) {
 
 func newSigner(t *testing.T) ssh.Signer {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -649,15 +648,15 @@ func marshalPEM(t *testing.T, key any) []byte {
 }
 
 func TestParseHostKeys(t *testing.T) {
-	_, edKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := append(marshalPEM(t, rsaKey), marshalPEM(t, edKey)...)
+	nextKey, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := append(marshalPEM(t, rsaKey), marshalPEM(t, nextKey)...)
 	signers, err := ParseHostKeys(data)
 	if err != nil {
 		t.Fatal(err)
@@ -665,18 +664,17 @@ func TestParseHostKeys(t *testing.T) {
 	if len(signers) != 2 {
 		t.Fatalf("got %d signers", len(signers))
 	}
-	rsaAlgos := signers[0].(ssh.MultiAlgorithmSigner).Algorithms()
-	if slices.Contains(rsaAlgos, ssh.KeyAlgoRSA) || !slices.Contains(rsaAlgos, ssh.KeyAlgoRSASHA512) {
-		t.Fatalf("RSA host key algorithms %v", rsaAlgos)
-	}
-	if algos := signers[1].(ssh.MultiAlgorithmSigner).Algorithms(); !slices.Equal(algos, []string{ssh.KeyAlgoED25519}) {
-		t.Fatalf("ed25519 host key algorithms %v", algos)
+	for i, s := range signers {
+		algos := s.(ssh.MultiAlgorithmSigner).Algorithms()
+		if slices.Contains(algos, ssh.KeyAlgoRSA) || !slices.Contains(algos, ssh.KeyAlgoRSASHA512) {
+			t.Fatalf("key %d: RSA host key algorithms %v", i+1, algos)
+		}
 	}
 
 	for name, bad := range map[string][]byte{
 		"empty":     nil,
 		"garbage":   []byte("not a key"),
-		"trailing":  append(marshalPEM(t, edKey), []byte("junk")...),
+		"trailing":  append(marshalPEM(t, rsaKey), []byte("junk")...),
 		"not a key": pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: []byte("x")}),
 	} {
 		if _, err := ParseHostKeys(bad); err == nil {
@@ -686,9 +684,12 @@ func TestParseHostKeys(t *testing.T) {
 }
 
 func TestLoadConfig(t *testing.T) {
-	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
+	hostKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := map[string]string{
-		"JUMPBOX_HOST_KEYS_PEM":     string(marshalPEM(t, edKey)),
+		"JUMPBOX_HOST_KEYS_PEM":     string(marshalPEM(t, hostKey)),
 		"JUMPBOX_PROD_MCP_URL":      "https://mcp.example/",
 		"JUMPBOX_PROD_MCP_TOKEN":    "riscv_runner_jb_prod",
 		"JUMPBOX_STAGING_MCP_URL":   "https://mcp-staging.example",

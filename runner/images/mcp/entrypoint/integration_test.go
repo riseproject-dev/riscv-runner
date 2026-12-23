@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// fakeJB is a minimal C5 server: it accepts one pod key, takes the
+// fakeJB is a minimal jumpbox for the pod side: it accepts one pod key, takes the
 // tcpip-forward for the pod name and lets the test open forwarded channels.
 type fakeJB struct {
 	t      *testing.T
@@ -146,7 +146,7 @@ func (c *chanConn) SetDeadline(time.Time) error      { return nil }
 func (c *chanConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *chanConn) SetWriteDeadline(time.Time) error { return nil }
 
-// fakeAS records C3 calls and answers with a settable status.
+// fakeAS records ready and pulse calls and answers with a settable status.
 type fakeAS struct {
 	*httptest.Server
 	status atomic.Int32
@@ -280,7 +280,7 @@ func TestTunnelReadyRetriesWithoutReconnecting(t *testing.T) {
 
 func TestTunnelRejectsUnpinnedJumpbox(t *testing.T) {
 	ts, cfg, _, as := tunnelEnv(t)
-	_, impostor := testKey(t, keyGens[1].gen)
+	_, impostor := testKey(t, keyGens[0].gen)
 	jb := newFakeJB(t, impostor, ts.pod)
 	cfg.JBAddr = jb.addr()
 	secrets, err := installSecrets(context.Background(), cfg)

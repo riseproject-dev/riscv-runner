@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"crypto"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -33,20 +32,18 @@ type keyGen struct {
 }
 
 var keyGens = []keyGen{
-	{"rsa", func(t *testing.T) crypto.Signer {
-		k, err := rsa.GenerateKey(rand.Reader, 2048)
+	{"rsa-2048", rsaGen(2048)},
+	{"rsa-3072", rsaGen(3072)},
+}
+
+func rsaGen(bits int) func(t *testing.T) crypto.Signer {
+	return func(t *testing.T) crypto.Signer {
+		k, err := rsa.GenerateKey(rand.Reader, bits)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return k
-	}},
-	{"ed25519", func(t *testing.T) crypto.Signer {
-		_, k, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return k
-	}},
+	}
 }
 
 // testKey returns an OpenSSH PEM private key and its signer.
@@ -68,7 +65,7 @@ func authorizedLine(pub ssh.PublicKey) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
 }
 
-// testSecret is the content of a C4 Secret plus the signers behind it.
+// testSecret is the content of a pod Secret plus the signers behind it.
 type testSecret struct {
 	files    map[string][]byte
 	pod      ssh.Signer
@@ -173,11 +170,11 @@ func TestReadSecretsRejectsBadFiles(t *testing.T) {
 		{"pod_token", "  \n"},
 		{"pod_token", "two tokens"},
 		{"jb_host_keys", "# only a comment\n"},
-		{"jb_host_keys", "ssh-ed25519 garbage\n"},
+		{"jb_host_keys", "ssh-rsa garbage\n"},
 		{"agent_authorized_key", "\n"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
-			ts := newTestSecret(t, keyGens[1].gen)
+			ts := newTestSecret(t, keyGens[0].gen)
 			ts.files[tc.file] = []byte(tc.content)
 			cfg := testConfig(t, ts.write(t))
 			_, err := installSecrets(context.Background(), cfg)
@@ -189,7 +186,7 @@ func TestReadSecretsRejectsBadFiles(t *testing.T) {
 }
 
 func TestParseAuthorizedKeysCorruptLine(t *testing.T) {
-	_, k := testKey(t, keyGens[1].gen)
+	_, k := testKey(t, keyGens[0].gen)
 	good := authorizedLine(k.PublicKey())
 	keys, err := parseAuthorizedKeys([]byte("# jb\n\n" + good + "\n"))
 	if err != nil || len(keys) != 1 {

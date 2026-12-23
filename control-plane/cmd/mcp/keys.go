@@ -4,9 +4,6 @@ package main
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -26,42 +23,34 @@ const (
 )
 
 // generateKey is the only code that knows about key types. Everything else
-// works on ssh.Signer and ssh.PublicKey, so migrating key types is a change
+// works on ssh.Signer and ssh.PublicKey, so changing the RSA size is a change
 // of MCP_SSH_KEY_TYPE.
 func generateKey(keyType string) (crypto.Signer, error) {
-	switch keyType {
-	case "ed25519":
-		_, k, err := ed25519.GenerateKey(rand.Reader)
-		return k, err
-	case "ecdsa-p256":
-		return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	case "ecdsa-p384":
-		return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	case "ecdsa-p521":
-		return ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	n, err := rsaBits(keyType)
+	if err != nil {
+		return nil, err
 	}
-	if bits, ok := strings.CutPrefix(keyType, "rsa-"); ok {
-		n, err := strconv.Atoi(bits)
-		if err != nil || n < 2048 || n > 8192 {
-			return nil, fmt.Errorf("unsupported RSA size %q (2048..8192)", bits)
-		}
-		return rsa.GenerateKey(rand.Reader, n)
-	}
-	return nil, fmt.Errorf("unsupported key type %q", keyType)
+	return rsa.GenerateKey(rand.Reader, n)
 }
 
 // validateKeyType checks MCP_SSH_KEY_TYPE at startup without paying for an
 // RSA generation.
 func validateKeyType(keyType string) error {
-	if bits, ok := strings.CutPrefix(keyType, "rsa-"); ok {
-		n, err := strconv.Atoi(bits)
-		if err != nil || n < 2048 || n > 8192 {
-			return fmt.Errorf("unsupported RSA size %q (2048..8192)", bits)
-		}
-		return nil
-	}
-	_, err := generateKey(keyType)
+	_, err := rsaBits(keyType)
 	return err
+}
+
+// rsaBits parses "rsa-<bits>". RSA is the only supported key type.
+func rsaBits(keyType string) (int, error) {
+	bits, ok := strings.CutPrefix(keyType, "rsa-")
+	if !ok {
+		return 0, fmt.Errorf("unsupported key type %q (want rsa-<bits>)", keyType)
+	}
+	n, err := strconv.Atoi(bits)
+	if err != nil || n < 2048 || n > 8192 {
+		return 0, fmt.Errorf("unsupported RSA size %q (2048..8192)", bits)
+	}
+	return n, nil
 }
 
 // keyPair is one generated SSH key in every encoding the contracts use.

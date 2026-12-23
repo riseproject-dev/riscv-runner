@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Secret file names (C4) and the runner-owned names they are copied to.
+// Pod Secret file names and the runner-owned names they are copied to.
 var secretFiles = []struct{ src, dst string }{
 	{"pod_key", "pod_key"},
 	{"pod_token", "pod_token"},

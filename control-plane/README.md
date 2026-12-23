@@ -99,8 +99,8 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_JB_HOST_KEYS` | yes | Jumpbox host public keys, one `authorized_keys` line each; copied into agent `known_hosts` and the pod secret |
 | `MCP_PUBLIC_URL` | yes | Base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL` |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
-| `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, `ed25519`, `ecdsa-p256`/`p384`/`p521` (default `rsa-4096`) |
-| `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:{prod,staging}`) |
+| `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
+| `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
 The machine configs offered to agents are the `MCPMachineConfigs` table in [`internal/mcp.go`](internal/mcp.go).
 

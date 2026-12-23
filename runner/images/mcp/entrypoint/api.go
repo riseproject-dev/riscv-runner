@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-// ErrMachineGone is C3 410: the machine is finished or failed, so the pod
+// ErrMachineGone is the allocation service answering 410: the machine is finished or failed, so the pod
 // exits cleanly and the AS deletes it.
 var ErrMachineGone = errors.New("machine has ended (410)")
 
-// AuthError is C3 401 or 403. Retrying cannot fix it.
+// AuthError is the allocation service answering 401 or 403. Retrying cannot fix it.
 type AuthError struct{ Status int }
 
 func (e *AuthError) Error() string {

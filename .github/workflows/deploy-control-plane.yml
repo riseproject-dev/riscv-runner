@@ -55,6 +55,10 @@ jobs:
 
   build:
     needs: [test]
+    strategy:
+      matrix:
+        target: [ghfe, scheduler, mcp, jumpbox]
+      fail-fast: false
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -83,64 +87,20 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
 
-      - name: Build ghfe image
+      - name: Build ${{ matrix.target }} image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           platforms: linux/amd64
           context: control-plane
           file: control-plane/Dockerfile
-          target: ghfe
-          tags: ghcr.io/${{ github.repository }}/ghfe:sha-${{ github.sha }}
+          target: ${{ matrix.target }}
+          tags: ghcr.io/${{ github.repository }}/${{ matrix.target }}:sha-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
+          # One scope per target: parallel jobs writing one scope overwrite each other's index.
           cache-from: |
-            type=gha,scope=docker
+            type=gha,scope=docker-${{ matrix.target }}
           cache-to: |
-            ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
-          push: ${{ env.PUSH_IMAGES == 'true' }}
-
-      - name: Build scheduler image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          platforms: linux/amd64
-          context: control-plane
-          file: control-plane/Dockerfile
-          target: scheduler
-          tags: ghcr.io/${{ github.repository }}/scheduler:sha-${{ github.sha }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            type=gha,scope=docker
-          cache-to: |
-            ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
-          push: ${{ env.PUSH_IMAGES == 'true' }}
-
-      - name: Build mcp image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          platforms: linux/amd64
-          context: control-plane
-          file: control-plane/Dockerfile
-          target: mcp
-          tags: ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            type=gha,scope=docker
-          cache-to: |
-            ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
-          push: ${{ env.PUSH_IMAGES == 'true' }}
-
-      - name: Build jumpbox image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          platforms: linux/amd64
-          context: control-plane
-          file: control-plane/Dockerfile
-          target: jumpbox
-          tags: ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: |
-            type=gha,scope=docker
-          cache-to: |
-            ${{ github.ref_name == github.event.repository.default_branch && 'type=gha,scope=docker' || '' }}
+            ${{ github.ref_name == github.event.repository.default_branch && format('type=gha,scope=docker-{0}', matrix.target) || '' }}
           push: ${{ env.PUSH_IMAGES == 'true' }}
 
   deploy-staging:

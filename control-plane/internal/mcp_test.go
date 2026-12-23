@@ -148,9 +148,9 @@ func TestMCPDB_Postgres(t *testing.T) {
 	machine := func(name, suffix string) MCPMachine {
 		return MCPMachine{
 			PodName: name, TokenID: "placeholder", Config: "scaleway-em-rv1",
-			AgentKeyFP: "SHA256:agent" + suffix, AgentPublicKey: "ssh-ed25519 A" + suffix,
+			AgentKeyFP: "SHA256:agent" + suffix, AgentPublicKey: "ssh-rsa A" + suffix,
 			PodKeyFP: "SHA256:pod" + suffix, PodTokenHash: []byte("pod" + suffix),
-			HostPublicKey: "ssh-ed25519 H" + suffix, CreatedAt: now,
+			HostPublicKey: "ssh-rsa H" + suffix, CreatedAt: now,
 			LeaseDeadline: now.Add(15 * time.Minute), HardDeadline: now.Add(time.Hour),
 		}
 	}

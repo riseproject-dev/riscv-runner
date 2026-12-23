@@ -4,6 +4,7 @@ package internal
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -382,3 +383,132 @@ func (k *K8sClient) AvailableSlots(ctx context.Context, sel NodeSelector) (Capac
 }
 
 var _ KubeClient = (*K8sClient)(nil)
+
+// FailureInfo is the sealed interface implemented by FailureInfoV1 and
+// FailureInfoV2. Two on-disk schemas coexist for workers.failure_info /
+// jobs.failure_info, and which one is correct depends on the failure
+// mode:
+//
+//   - FailureInfoV1 (non-pod failures): {"version":1,"message":"..."} --
+//     a free-form human message with no structured fields. Used by the
+//     scheduler when the failure isn't a k8s pod outcome (installation
+//     404, job missing on GitHub, run completed with a queued job, ...).
+//   - FailureInfoV2 (pod failures): {"version":2, "reason":<enum>,
+//     "pod_reason":..., "pod_message":..., "containers":..., "events":...}
+//     populated from CollectCIPodFailureInfo. Reason is a typed enum value
+//     (ReasonPodFailed, ReasonPodStuckPending, ...).
+//
+// DB.Mark{Job,Worker}Failed accept the interface so a caller can pass
+// either variant; the on-disk shape is determined by the concrete type.
+// Renderers must look at "version" in the parsed JSON first and pick
+// the right branch.
+type FailureInfo interface {
+	isFailureInfo()
+}
+
+// FailureInfoV1 is the non-pod failure shape: a free-form message and
+// nothing else. Marshals as {"version":1, "message":"..."}.
+type FailureInfoV1 struct {
+	Message string
+}
+
+// FailureInfoV2 is the structured pod-failure shape produced by
+// CollectCIPodFailureInfo. Marshals as {"version":2, "reason":..., ...}.
+type FailureInfoV2 struct {
+	Reason       FailureReason
+	PodReason    string
+	PodMessage   string
+	Containers   map[string]ContainerInfo
+	Events       []EventInfo
+	CollectError string
+}
+
+func (FailureInfoV1) isFailureInfo() {}
+
+func (FailureInfoV2) isFailureInfo() {}
+
+func (f FailureInfoV1) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Version int    `json:"version"`
+		Message string `json:"message,omitempty"`
+	}{1, f.Message})
+}
+
+func (f FailureInfoV2) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Version      int                      `json:"version"`
+		Reason       FailureReason            `json:"reason"`
+		PodReason    string                   `json:"pod_reason,omitempty"`
+		PodMessage   string                   `json:"pod_message,omitempty"`
+		Containers   map[string]ContainerInfo `json:"containers,omitempty"`
+		Events       []EventInfo              `json:"events,omitempty"`
+		CollectError string                   `json:"collect_error,omitempty"`
+	}{2, f.Reason, f.PodReason, f.PodMessage, f.Containers, f.Events, f.CollectError})
+}
+
+// ContainerInfo holds termination details + optional logs for one container.
+type ContainerInfo struct {
+	ExitCode *int32 `json:"exit_code"`
+	Reason   string `json:"reason"`
+	Message  string `json:"message"`
+	Logs     string `json:"logs,omitempty"`
+}
+
+// EventInfo captures one Kubernetes pod event.
+type EventInfo struct {
+	Type      string `json:"type"`
+	Reason    string `json:"reason"`
+	Message   string `json:"message"`
+	Count     int32  `json:"count"`
+	FirstSeen string `json:"first_seen,omitempty"`
+	LastSeen  string `json:"last_seen,omitempty"`
+}
+
+// CollectCIPodFailureInfo builds the FailureInfoV2 shape: container exit
+// codes/messages/logs plus pod events. Best-effort: never returns an error.
+func (k *K8sClient) CollectCIPodFailureInfo(ctx context.Context, p Pod, reason FailureReason) FailureInfoV2 {
+	info := FailureInfoV2{
+		Reason:     reason,
+		Containers: map[string]ContainerInfo{},
+		Events:     nil,
+		PodMessage: p.Message,
+		PodReason:  p.Reason,
+	}
+	collect := func(list []ContainerStatus) {
+		for _, cs := range list {
+			ci := ContainerInfo{
+				ExitCode: cs.ExitCode,
+				Reason:   cs.Reason,
+				Message:  cs.Message,
+			}
+			if cs.Waiting && ci.Reason == "" && ci.Message == "" {
+				ci.Reason = cs.WaitingReason
+				ci.Message = cs.WaitingMessage
+			}
+			logs, _ := k.GetPodLogs(ctx, p.Name, cs.Name)
+			ci.Logs = logs
+			info.Containers[cs.Name] = ci
+		}
+	}
+	collect(p.Containers)
+	collect(p.InitContainers)
+	evs, _ := k.GetPodEvents(ctx, p.Name) // best-effort; an empty Events slice is OK
+	for _, ev := range evs {
+		info.Events = append(info.Events, EventInfo{
+			Type:      ev.Type,
+			Reason:    ev.Reason,
+			Message:   ev.Message,
+			Count:     ev.Count,
+			FirstSeen: optTime(ev.FirstSeen),
+			LastSeen:  optTime(ev.LastSeen),
+		})
+	}
+	return info
+}
+
+func optTime(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339)
+}

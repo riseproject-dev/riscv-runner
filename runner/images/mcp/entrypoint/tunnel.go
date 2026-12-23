@@ -17,7 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// forwardPort is the port in the C5 registration, whatever sshd listens on.
+// forwardPort is the port in the jumpbox registration, whatever sshd listens on.
 const forwardPort = "22"
 
 var errKeepaliveTimeout = errors.New("jumpbox stopped answering keepalives")
@@ -26,7 +26,7 @@ type readier interface {
 	Ready(ctx context.Context) error
 }
 
-// Tunnel keeps the C5 reverse tunnel to the jumpbox up and splices every
+// Tunnel keeps the reverse tunnel to the jumpbox up and splices every
 // forwarded connection to the local sshd.
 type Tunnel struct {
 	Cfg      Config
@@ -35,7 +35,7 @@ type Tunnel struct {
 	Counters *Counters
 }
 
-// Run reconnects until ctx is done or C3 returns a fatal status.
+// Run reconnects until ctx is done or the allocation service returns a fatal status.
 func (t *Tunnel) Run(ctx context.Context) error {
 	b := t.Cfg.Reconnect
 	for {
@@ -126,7 +126,7 @@ func (t *Tunnel) session(ctx context.Context) (registered bool, err error) {
 	}
 }
 
-// markReady calls C3 ready until it succeeds, retrying failures without
+// markReady calls ready until it succeeds, retrying failures without
 // touching the tunnel. It returns nil on success or when ctx is done.
 func (t *Tunnel) markReady(ctx context.Context) error {
 	b := t.Cfg.Reconnect

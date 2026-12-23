@@ -46,7 +46,7 @@ func (c Config) DefaultJBAddr() string {
 
 // DefaultRunnerImage is the image the device plugin pre-caches on every node.
 func (c Config) DefaultRunnerImage() string {
-	return fmt.Sprintf("%s/runner/mcp/ubuntu-24.04:%s", internal.RunnerRegistry, c.Stage())
+	return fmt.Sprintf("%s/mcp/ubuntu-24.04:%s", internal.RunnerRegistry, c.Stage())
 }
 
 func LoadConfig(getenv func(string) string) (Config, error) {

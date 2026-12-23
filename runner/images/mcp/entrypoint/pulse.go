@@ -34,7 +34,7 @@ type pulser interface {
 	Pulse(ctx context.Context, bytesIn, bytesOut int64) error
 }
 
-// runPulse returns only a fatal C3 error, or nil once ctx is done. Other
+// runPulse returns only a fatal allocation service error, or nil once ctx is done. Other
 // failures drop that pulse; the next one carries on.
 func runPulse(ctx context.Context, interval time.Duration, c *Counters, api pulser) error {
 	gate := &pulseGate{c: c}

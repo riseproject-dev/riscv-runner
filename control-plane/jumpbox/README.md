@@ -30,7 +30,7 @@ The VM authenticates to Secret Manager with an API key stored in the server's `s
 1. Generate the host key and one token per stage, and store them in Secret Manager:
 
    ```sh
-   ssh-keygen -t ed25519 -N '' -C '' -f jumpbox_host_key
+   ssh-keygen -t rsa -b 4096 -N '' -C '' -f jumpbox_host_key
    echo "riscv_runner_jb_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"   # once per stage
    ```
 

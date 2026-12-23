@@ -5,8 +5,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -41,11 +41,11 @@ type testEnv struct {
 
 func testHostKey(t *testing.T) string {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sp, err := ssh.NewPublicKey(pub)
+	sp, err := ssh.NewPublicKey(&k.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	base.ApplyStage()
 	cfg := Config{
 		Config:         base,
-		KeyType:        "ed25519",
+		KeyType:        "rsa-2048",
 		JBTokenHash:    hashToken(jbToken),
 		JBHostKeys:     []string{testHostKey(t)},
 		JBHost:         "jumpbox.example",
@@ -549,7 +549,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if cfg.KeyType != "rsa-4096" || cfg.JBAddr() != internal.MCPJumpboxHost+":2022" || cfg.PublicURL != "https://as.example" ||
 		internal.MCPSchema(cfg.PostgresSchema) != "mcp-prod" || cfg.RunnerPrefix != "rise-riscv-runner-" ||
-		cfg.RunnerImage != "ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:prod" {
+		cfg.RunnerImage != "ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:prod" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 	if len(cfg.JBHostKeys) != 1 || cfg.JBHostKeys[0] != hostKey {
@@ -590,7 +590,7 @@ func TestLoadConfig(t *testing.T) {
 // --- keys and connection ---
 
 func TestNewKeyPair_Types(t *testing.T) {
-	for _, kt := range []string{"ed25519", "ecdsa-p256", "rsa-2048"} {
+	for _, kt := range []string{"rsa-2048", "rsa-3072"} {
 		kp, err := newKeyPair(kt)
 		if err != nil {
 			t.Fatalf("%s: %v", kt, err)
@@ -606,8 +606,10 @@ func TestNewKeyPair_Types(t *testing.T) {
 			t.Errorf("%s: authorized line %q", kt, kp.Authorized)
 		}
 	}
-	if _, err := generateKey("rsa-1024"); err == nil {
-		t.Error("rsa-1024 accepted")
+	for _, kt := range []string{"rsa-1024", "rsa-x", "dsa"} {
+		if err := validateKeyType(kt); err == nil {
+			t.Errorf("%s accepted", kt)
+		}
 	}
 }
 
@@ -625,19 +627,19 @@ func TestBearerToken(t *testing.T) {
 }
 
 func TestBuildConnection_NonDefaultPort(t *testing.T) {
-	kp, err := newKeyPair("ed25519")
+	kp, err := newKeyPair("rsa-2048")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{JBHost: "jb.example", JBPort: 2222, JBHostKeys: []string{"ssh-ed25519 AAAA"}}
-	c := buildConnection(cfg, "rise-riscv-runner-abcdefghi", kp, "ssh-ed25519 BBBB")
-	if !strings.HasPrefix(c.KnownHosts, "[jb.example]:2222 ssh-ed25519 AAAA\n") {
+	cfg := Config{JBHost: "jb.example", JBPort: 2222, JBHostKeys: []string{"ssh-rsa AAAA"}}
+	c := buildConnection(cfg, "rise-riscv-runner-abcdefghi", kp, "ssh-rsa BBBB")
+	if !strings.HasPrefix(c.KnownHosts, "[jb.example]:2222 ssh-rsa AAAA\n") {
 		t.Errorf("known_hosts %q", c.KnownHosts)
 	}
 	if !strings.Contains(c.SSHConfig, "-p 2222 -W %h:%p jump@jb.example") {
 		t.Errorf("ssh_config %q", c.SSHConfig)
 	}
-	c = buildConnection(Config{JBHost: "jb.example", JBPort: 22}, "rise-riscv-runner-abcdefghi", kp, "ssh-ed25519 BBBB")
+	c = buildConnection(Config{JBHost: "jb.example", JBPort: 22}, "rise-riscv-runner-abcdefghi", kp, "ssh-rsa BBBB")
 	want := `Host rise-riscv-runner-abcdefghi
   User runner
   IdentityFile ~/.ssh/rise-riscv-runner-abcdefghi
