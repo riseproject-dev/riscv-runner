@@ -272,7 +272,6 @@ jobs:
     permissions:
       actions: write
       packages: read
-      id-token: write
     env:
       RUNNER_LABEL: test-${{ github.run_id }}-${{ github.run_attempt }}
       RUNNER_IMAGE: ghcr.io/${{ github.repository }}/runner/ubuntu-24.04:sha-${{ github.sha }}
@@ -282,6 +281,8 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RISEPROJECT_GHA_TESTING_APP_CLIENT_ID || secrets.RISEPROJECT_GHA_TESTING_APP_CLIENT_ID }}
+          # OIDC policies pin one branch, so they cannot match pull_request refs (refs/pull/N/merge).
+          private-key: ${{ secrets.RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY }}
           permission-administration: write
 
       - name: Login to Container Registry
