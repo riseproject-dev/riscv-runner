@@ -435,6 +435,6 @@ func (f *FakeKube) ProvisionCIRunner(ctx context.Context, spec internal.CIRunner
 	return nil
 }
 
-func (f *FakeKube) CollectCIPodFailureInfo(ctx context.Context, p internal.Pod, reason internal.FailureReason) internal.FailureInfoV2 {
+func (f *FakeKube) CollectPodFailureInfo(ctx context.Context, p internal.Pod, reason internal.FailureReason) internal.FailureInfoV2 {
 	return internal.FailureInfoV2{Reason: reason}
 }

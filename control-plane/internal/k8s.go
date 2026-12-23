@@ -395,7 +395,7 @@ var _ KubeClient = (*K8sClient)(nil)
 //     404, job missing on GitHub, run completed with a queued job, ...).
 //   - FailureInfoV2 (pod failures): {"version":2, "reason":<enum>,
 //     "pod_reason":..., "pod_message":..., "containers":..., "events":...}
-//     populated from CollectCIPodFailureInfo. Reason is a typed enum value
+//     populated from CollectPodFailureInfo. Reason is a typed enum value
 //     (ReasonPodFailed, ReasonPodStuckPending, ...).
 //
 // DB.Mark{Job,Worker}Failed accept the interface so a caller can pass
@@ -413,7 +413,7 @@ type FailureInfoV1 struct {
 }
 
 // FailureInfoV2 is the structured pod-failure shape produced by
-// CollectCIPodFailureInfo. Marshals as {"version":2, "reason":..., ...}.
+// CollectPodFailureInfo. Marshals as {"version":2, "reason":..., ...}.
 type FailureInfoV2 struct {
 	Reason       FailureReason
 	PodReason    string
@@ -464,9 +464,9 @@ type EventInfo struct {
 	LastSeen  string `json:"last_seen,omitempty"`
 }
 
-// CollectCIPodFailureInfo builds the FailureInfoV2 shape: container exit
+// CollectPodFailureInfo builds the FailureInfoV2 shape: container exit
 // codes/messages/logs plus pod events. Best-effort: never returns an error.
-func (k *K8sClient) CollectCIPodFailureInfo(ctx context.Context, p Pod, reason FailureReason) FailureInfoV2 {
+func (k *K8sClient) CollectPodFailureInfo(ctx context.Context, p Pod, reason FailureReason) FailureInfoV2 {
 	info := FailureInfoV2{
 		Reason:     reason,
 		Containers: map[string]ContainerInfo{},

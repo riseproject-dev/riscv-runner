@@ -1026,7 +1026,7 @@ func TestProvisionCIRunner_TimeoutsAndPrivileged(t *testing.T) {
 	}
 }
 
-func TestCollectCIPodFailureInfo_BuildsV2Shape(t *testing.T) {
+func TestCollectPodFailureInfo_BuildsV2Shape(t *testing.T) {
 	exit := int32(1)
 	terminatedAt := time.Now()
 	pod := Pod{
@@ -1047,7 +1047,7 @@ func TestCollectCIPodFailureInfo_BuildsV2Shape(t *testing.T) {
 		},
 	)
 	k := NewK8sClientFromInterface(cs)
-	info := k.CollectCIPodFailureInfo(context.Background(), pod, ReasonPodFailed)
+	info := k.CollectPodFailureInfo(context.Background(), pod, ReasonPodFailed)
 	if info.Reason != ReasonPodFailed {
 		t.Errorf("reason wrong: %+v", info)
 	}

@@ -188,6 +188,6 @@ The scheduler exposes read-only HTML dashboards on the same port (`8080`). Each 
 - [`control-plane/cmd/scheduler/demand_match.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/demand_match.go): demand matching and provisioning.
 - [`control-plane/cmd/scheduler/gh_auth.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/gh_auth.go): `ghAuthenticate` wrapper and `auth_attempt.*` logging.
 - [`control-plane/cmd/scheduler/templates.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/templates.go): HTML rendering for dashboards.
-- [`control-plane/internal/k8s.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/k8s.go): shared runner pod shape, capacity checks.
+- [`control-plane/internal/k8s.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/k8s.go): shared runner pod shape, capacity checks, `CollectPodFailureInfo`.
 - [`control-plane/internal/github.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/github.go): GitHub App auth, JIT config, runner group / runner CRUD.
-- [`control-plane/internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go): CI configuration, `EntityConfigs`, jobs / workers / events DB operations, `WithWorkerLock`, CI pod provisioning, `CollectCIPodFailureInfo`.
+- [`control-plane/internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go): CI configuration, `EntityConfigs`, jobs / workers / events DB operations, `WithWorkerLock`, CI pod provisioning.

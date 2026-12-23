@@ -261,5 +261,5 @@ type KubeClient interface {
 	ForceDeletePod(ctx context.Context, podName string) error
 	KillPod(ctx context.Context, podName string) error
 	AvailableSlots(ctx context.Context, sel NodeSelector) (Capacity, error)
-	CollectCIPodFailureInfo(ctx context.Context, pod Pod, reason FailureReason) FailureInfoV2
+	CollectPodFailureInfo(ctx context.Context, pod Pod, reason FailureReason) FailureInfoV2
 }
