@@ -37,10 +37,11 @@ func (c Config) JBAddr() string { return net.JoinHostPort(c.JBHost, strconv.Itoa
 // DefaultJBAddr is this stage's listener on the jumpbox. Each listener looks
 // keys up in its own stage's mcp service, so stages never share one.
 func (c Config) DefaultJBAddr() string {
+	port := internal.MCPJumpboxStagingPort
 	if c.Prod {
-		return "jumpbox.riseproject.dev:2022"
+		port = internal.MCPJumpboxProdPort
 	}
-	return "jumpbox.riseproject.dev:2222"
+	return net.JoinHostPort(internal.MCPJumpboxHost, strconv.Itoa(port))
 }
 
 // DefaultRunnerImage is the image the device plugin pre-caches on every node.

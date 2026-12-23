@@ -203,7 +203,7 @@ func TestParseAuthorizedKeysCorruptLine(t *testing.T) {
 func TestConfigFromEnv(t *testing.T) {
 	env := map[string]string{
 		"RISE_RISCV_RUNNER_POD_NAME":   "rise-riscv-runner-staging-abc123xyz",
-		"RISE_RISCV_RUNNER_JB_ADDR":    "jumpbox.riseproject.dev:22",
+		"RISE_RISCV_RUNNER_JB_ADDR":    "347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:22",
 		"RISE_RISCV_RUNNER_AS_URL":     "https://mcp.example",
 		"RISE_RISCV_RUNNER_SECRET_DIR": "/etc/rise-riscv-runner/secret",
 		"HOME":                         "/home/runner",

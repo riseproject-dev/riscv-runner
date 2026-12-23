@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: MIT
-# Copy to inventory.yml (gitignored) and fill in.
-jumpbox:
-  hosts:
-    jumpbox.riseproject.dev:
-      ansible_user: ubuntu

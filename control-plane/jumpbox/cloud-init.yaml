@@ -1,0 +1,105 @@
+#cloud-config
+# SPDX-License-Identifier: MIT
+#
+# SSH jumpbox VM (Ubuntu 26.04 on Scaleway). Holds no secrets: at every start
+# the service fetches them from Scaleway Secret Manager with the API key in
+# the server's `scw-secret-key` user-data. See README.md.
+
+package_update: true
+packages:
+  - podman
+  - jq
+
+write_files:
+  # Not secret.
+  - path: /etc/jumpbox/jumpbox.env
+    permissions: "0644"
+    content: |
+      LOGLEVEL=INFO
+      JUMPBOX_PROD_MCP_URL=https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud
+      JUMPBOX_PROD_LISTEN_ADDR=0.0.0.0:2022
+      JUMPBOX_STAGING_MCP_URL=https://riseriscvrunnerappst73ndwr0w-mcp.functions.fnc.fr-par.scw.cloud
+      JUMPBOX_STAGING_LISTEN_ADDR=0.0.0.0:2222
+
+  # Secret Manager IDs (not secret themselves), in project
+  # 03a2e06e-e7c1-45a6-9f05-775d813c2e28, region fr-par.
+  - path: /etc/jumpbox/secrets.env
+    permissions: "0644"
+    content: |
+      SCW_REGION=fr-par
+      # rise-riscv-runner-jumpbox-host-keys
+      HOST_KEYS_SECRET_ID=16c1de7a-eaa6-4384-a27d-e320a8e69890
+      # rise-riscv-runner-jumpbox-prod-mcp-token
+      PROD_MCP_TOKEN_SECRET_ID=219fd116-ffce-45e3-8f07-717b7bd3d536
+      # rise-riscv-runner-jumpbox-staging-mcp-token
+      STAGING_MCP_TOKEN_SECRET_ID=f9996b47-e44c-44a5-a5b4-0a502bbb5d69
+
+  - path: /usr/local/sbin/jumpbox-fetch-secrets
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # SPDX-License-Identifier: MIT
+      # Usage: jumpbox-fetch-secrets DIR
+      # Writes the latest enabled version of each jumpbox secret into DIR.
+      set -euo pipefail
+      dir=$1
+      . /etc/jumpbox/secrets.env
+      umask 077
+
+      # Scaleway serves user-data only to requests from a privileged source
+      # port, so only root on this VM can read the API key.
+      key=$(curl -fsS --retry 5 --retry-all-errors --local-port 1-1024 \
+          http://169.254.42.42/user_data/scw-secret-key)
+
+      fetch() {
+          # The key goes through stdin so it never shows in the process list.
+          printf 'X-Auth-Token: %s\n' "$key" | curl -fsS --retry 5 --retry-all-errors -H @- \
+              "https://api.scaleway.com/secret-manager/v1beta1/regions/$SCW_REGION/secrets/$1/versions/latest_enabled/access" \
+              | jq -er .data | base64 -d > "$dir/$2"
+      }
+      fetch "$HOST_KEYS_SECRET_ID" host-keys
+      fetch "$PROD_MCP_TOKEN_SECRET_ID" prod-mcp-token
+      fetch "$STAGING_MCP_TOKEN_SECRET_ID" staging-mcp-token
+
+  - path: /etc/containers/systemd/jumpbox.container
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=RISC-V MCP Runners SSH jumpbox
+      Documentation=https://github.com/riseproject-dev/riscv-runner/
+      Wants=network-online.target
+      After=network-online.target
+
+      [Container]
+      ContainerName=jumpbox
+      Image=ghcr.io/riseproject-dev/riscv-runner/jumpbox:prod
+      AutoUpdate=registry
+      # Host networking keeps the client source IP, which the per-IP rate
+      # limit and the audit log depend on.
+      Network=host
+      EnvironmentFile=/etc/jumpbox/jumpbox.env
+      Environment=JUMPBOX_HOST_KEYS_PEM_FILE=/credentials/host-keys
+      Environment=JUMPBOX_PROD_MCP_TOKEN_FILE=/credentials/prod-mcp-token
+      Environment=JUMPBOX_STAGING_MCP_TOKEN_FILE=/credentials/staging-mcp-token
+      Volume=/run/jumpbox:/credentials:ro
+      ReadOnly=true
+      NoNewPrivileges=true
+      DropCapability=all
+
+      [Service]
+      # /run/jumpbox is tmpfs and removed when the service stops, so the
+      # secrets never hit disk. A restart picks up rotated secrets.
+      RuntimeDirectory=jumpbox
+      RuntimeDirectoryMode=0700
+      ExecStartPre=/usr/local/sbin/jumpbox-fetch-secrets /run/jumpbox
+      Restart=always
+      RestartSec=5
+      TimeoutStartSec=900
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, podman-auto-update.timer]
+  - [systemctl, start, jumpbox.service]

@@ -7,4 +7,4 @@ node_modules/
 serverless.yml
 package.json
 package-lock.json
-ansible/
+jumpbox/

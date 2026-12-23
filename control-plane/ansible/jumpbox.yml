@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: MIT
-- name: Deploy the SSH jumpbox
-  hosts: jumpbox
-  become: true
-  roles:
-    - jumpbox

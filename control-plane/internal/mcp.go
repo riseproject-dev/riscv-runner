@@ -64,6 +64,14 @@ var MCPMachineConfigs = []MCPMachineConfig{
 	},
 }
 
+// The jumpbox's public address. One process serves both stages, each on its
+// own port, so stages never share a listener.
+const (
+	MCPJumpboxHost        = "347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud"
+	MCPJumpboxProdPort    = 2022
+	MCPJumpboxStagingPort = 2222
+)
+
 // Secret file names inside the MCP pod secret volume.
 const (
 	MCPSecretPodKey             = "pod_key"

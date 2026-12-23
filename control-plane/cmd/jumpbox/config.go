@@ -6,10 +6,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
 
 // Stage is one listener and the mcp service that authorizes its keys.
@@ -28,8 +32,8 @@ type Config struct {
 }
 
 var stageDefaults = []struct{ name, listen string }{
-	{"prod", "0.0.0.0:2022"},
-	{"staging", "0.0.0.0:2222"},
+	{"prod", net.JoinHostPort("0.0.0.0", strconv.Itoa(internal.MCPJumpboxProdPort))},
+	{"staging", net.JoinHostPort("0.0.0.0", strconv.Itoa(internal.MCPJumpboxStagingPort))},
 }
 
 // LoadConfig reads the environment. A stage is enabled when its

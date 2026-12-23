@@ -33,7 +33,7 @@ control-plane/
 │   ├── ci.go                CI types, constants and CIConfig; CIDB on prod/staging; ProvisionCIRunner
 │   ├── mcp.go               MCP types and constants; MCPDB on mcp-{prod,staging}; ProvisionMCPRunner
 │   └── testutil/            in-memory fakes: fakes.go (FakeKube), ci_fakes.go, mcp_fakes.go
-├── ansible/                 Ansible playbook that deploys the jumpbox VM
+├── jumpbox/                 cloud-init that provisions the jumpbox VM
 ├── Dockerfile               multi-stage build producing the ghfe, scheduler, mcp and jumpbox images
 └── serverless.yml           Scaleway Serverless deployment manifest
 ```
@@ -98,7 +98,7 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_JB_TOKEN_SHA256` | yes | Hex SHA-256 of the jumpbox bearer token for `/jb/v1/lookup` |
 | `MCP_JB_HOST_KEYS` | yes | Jumpbox host public keys, one `authorized_keys` line each; copied into agent `known_hosts` and the pod secret |
 | `MCP_PUBLIC_URL` | yes | Base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL` |
-| `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `jumpbox.riseproject.dev:2022` in prod, `jumpbox.riseproject.dev:2222` in staging) |
+| `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, `ed25519`, `ecdsa-p256`/`p384`/`p521` (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
@@ -126,7 +126,7 @@ Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/wo
 
 The Scaleway deployment spec is [`serverless.yml`](serverless.yml). The `scheduler` container is pinned to `minScale=1 maxScale=1` so the `LOCK TABLE workers` invariant is trivially preserved.
 
-The workflow builds and tags the `jumpbox` image (`ghcr.io/riseproject-dev/riscv-runner/jumpbox:{staging,prod}`). One VM runs it as a single Podman Quadlet service serving both stages, deployed with Ansible and updated by `podman auto-update`; see [`ansible/`](ansible/README.md).
+The workflow builds and tags the `jumpbox` image (`ghcr.io/riseproject-dev/riscv-runner/jumpbox:{staging,prod}`). One VM runs it as a single Podman Quadlet service serving both stages, provisioned by cloud-init, fetching its secrets from Scaleway Secret Manager, and updated by `podman auto-update`; see [`jumpbox/`](jumpbox/README.md).
 
 ## Further reading
 

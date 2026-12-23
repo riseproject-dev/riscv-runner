@@ -547,7 +547,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.KeyType != "rsa-4096" || cfg.JBAddr() != "jumpbox.riseproject.dev:2022" || cfg.PublicURL != "https://as.example" ||
+	if cfg.KeyType != "rsa-4096" || cfg.JBAddr() != internal.MCPJumpboxHost+":2022" || cfg.PublicURL != "https://as.example" ||
 		internal.MCPSchema(cfg.PostgresSchema) != "mcp-prod" || cfg.RunnerPrefix != "rise-riscv-runner-" ||
 		cfg.RunnerImage != "ghcr.io/riseproject-dev/riscv-runner/runner/mcp/ubuntu-24.04:prod" {
 		t.Errorf("cfg = %+v", cfg)
@@ -557,7 +557,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	env["PROD"] = "false"
-	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil || cfg.JBAddr() != "jumpbox.riseproject.dev:2222" {
+	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil || cfg.JBAddr() != internal.MCPJumpboxHost+":2222" {
 		t.Errorf("staging JB addr = %q, %v", cfg.JBAddr(), err)
 	}
 	env["MCP_JB_ADDR"] = "jb.example:2222"
