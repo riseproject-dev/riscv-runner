@@ -22,7 +22,7 @@ const (
 	maxLookupAnswer = 1 << 20
 )
 
-var podNameRe = regexp.MustCompile(`^rise-riscv-runner-(staging-)?[a-z0-9]{9}$`)
+var podNameRe = regexp.MustCompile(`^riscv-runner-mcp-(staging-)?[a-z0-9]{9}$`)
 
 // Binding is what the MCP service knows about one key fingerprint.
 type Binding struct {

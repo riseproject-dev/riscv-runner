@@ -22,7 +22,7 @@ func TestProvisionMCPRunner_Shape(t *testing.T) {
 	k := NewK8sClientFromInterface(cs)
 	spec := MCPRunnerSpec{
 		RunnerSpec: RunnerSpec{
-			Name:       "rise-riscv-runner-abcdefghi",
+			Name:       "riscv-runner-mcp-abcdefghi",
 			Image:      "img-mcp",
 			PullPolicy: PullIfNotPresent,
 			Selector:   NodeSelector{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
@@ -103,8 +103,8 @@ func TestProvisionMCPRunner_Shape(t *testing.T) {
 }
 
 // TestMCPDB_Postgres runs the MCP queries against a real server, which
-// pgxmock cannot check (types, enum casts, cross-schema names). It needs
-// the staging and mcp-staging DDL from website/docs/architecture/database.md
+// pgxmock cannot check (types, enum casts). It needs
+// the mcp-staging DDL from website/docs/architecture/database.md
 // applied to TEST_POSTGRES_URL.
 func TestMCPDB_Postgres(t *testing.T) {
 	url := os.Getenv("TEST_POSTGRES_URL")
@@ -120,17 +120,10 @@ func TestMCPDB_Postgres(t *testing.T) {
 	}
 	defer dbi.Close()
 	db := dbi.(*pgMCPDB)
-	ciPool, err := openPool(ctx, cfg, cfg.PostgresSchema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ciPool.Close()
-	ci := &pgCIDB{pool: ciPool, schema: cfg.PostgresSchema}
 
 	for _, q := range []string{
 		`DELETE FROM mcp_machines`,
 		`DELETE FROM mcp_tokens WHERE id <> 'placeholder'`,
-		`DELETE FROM staging.workers`,
 		`UPDATE mcp_tokens SET max_machines = 2 WHERE id = 'placeholder'`,
 	} {
 		if _, err := db.pool.Exec(ctx, q); err != nil {
@@ -155,25 +148,11 @@ func TestMCPDB_Postgres(t *testing.T) {
 		}
 	}
 
-	// Names are unique across both workloads, in both directions.
-	if _, err := ciPool.Exec(ctx, `INSERT INTO workers (pod_name, provider, entity_id, entity_name, entity_type,
-		installation_id, k8s_selector, k8s_image) VALUES ('ci-name', 'github', 1, 'e', 'Organization', 1, '{}', 'img')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.InsertMachine(ctx, machine("ci-name", "0")); !errors.Is(err, ErrDuplicatePodName) {
-		t.Errorf("insert over CI name: %v", err)
-	}
 	if err := db.InsertMachine(ctx, machine("m1", "1")); err != nil {
 		t.Fatalf("insert m1: %v", err)
 	}
 	if err := db.InsertMachine(ctx, machine("m1", "x")); !errors.Is(err, ErrDuplicatePodName) {
 		t.Errorf("duplicate insert: %v", err)
-	}
-	if err := ci.AddWorker(ctx, Worker{PodName: "m1", Provider: "github", EntityType: "Organization"}, nil); !errors.Is(err, ErrDuplicatePodName) {
-		t.Errorf("AddWorker over MCP name: %v", err)
-	}
-	if err := ci.AddWorker(ctx, Worker{PodName: "ci-free", Provider: "github", EntityType: "Organization"}, []string{"x"}); err != nil {
-		t.Errorf("AddWorker: %v", err)
 	}
 	if err := db.InsertMachine(ctx, machine("m2", "2")); err != nil {
 		t.Fatalf("insert m2: %v", err)

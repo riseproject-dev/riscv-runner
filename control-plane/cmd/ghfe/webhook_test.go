@@ -27,7 +27,7 @@ var testSender = map[string]any{"id": float64(4242)}
 func newTestApp() (*App, *testutil.FakeCIDB) {
 	db := testutil.NewFakeCIDB()
 	cfg := internal.CIConfig{
-		Config:        internal.Config{Prod: false, RunnerPrefix: "rise-riscv-runner-staging-"},
+		Config:        internal.Config{Prod: false},
 		WebhookSecret: webhookSecret,
 		ImageUbuntu24: "img24",
 		ImageUbuntu26: "img26",

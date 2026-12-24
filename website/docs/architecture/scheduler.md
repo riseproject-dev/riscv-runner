@@ -73,7 +73,7 @@ For each pending job, processed FIFO by `created_at`:
 2. **Max-workers cap.** Skip if the entity (organization or personal account) has reached its configured limit across all pools. The default is `DefaultMaxWorkers = 20`; per-entity overrides live in `EntityConfigs` in [`internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go).
 3. **Capacity check.** Query Kubernetes for available `riseproject.com/runner` slots on nodes matching the pool's `riseproject.dev/board` selector. Skip if no slots are free.
 4. **Provision.** All checks pass:
-   - `DB.AddWorker` reserves a unique runner name (retries on `ErrDuplicatePodName`).
+   - `DB.AddWorker` reserves a unique runner name, `riscv-runner-ci-<9 random [a-z0-9]>` (`riscv-runner-ci-staging-…` in staging), and retries on `ErrDuplicatePodName`.
    - `GH.AuthenticateApp` for the correct App (org or personal, chosen by entity type).
    - For organizations: `GH.EnsureRunnerGroup("RISE RISC-V Runners")`, then `GH.CreateJITRunnerConfigOrg`.
    - For personal accounts: `GH.CreateJITRunnerConfigRepo` (repo-scoped).
@@ -105,7 +105,7 @@ Each iteration of `syncWorkersState` runs under `LOCK TABLE workers IN EXCLUSIVE
 | 2 | `PodPhaseSync` | Pod phase `Running` / `Succeeded` / `Failed` is reflected onto the worker status. `failure_info` is populated for failed pods. |
 | 2.5 | `UnreachableNodeCheck` | Lists nodes tainted with `node.kubernetes.io/unreachable` and fails any worker whose pod is stranded on one. The pod is force-deleted so it does not sit in `Terminating` forever waiting on an absent kubelet. Skipped if the node-list call fails or returns no unreachable nodes. |
 | 3 | `HealthChecks` | Per `(installation, entity_type, entity_id, repo)` fetches GH access tokens and runner lists; `classifyWorker` runs a state machine over each worker (see below). |
-| 4 | `GitHubCleanup` | Deletes GH-registered runners whose worker row is terminal or missing. Org runners are scoped to the `RISE RISC-V Runners` runner group; repo runners are filtered by `rise-riscv-runner{-staging}-` name prefix. |
+| 4 | `GitHubCleanup` | Deletes GH-registered runners whose worker row is terminal or missing. Org runners are scoped to the `RISE RISC-V Runners` runner group; in both scopes, only runners whose name has this stage's shape (`riscv-runner-ci-` plus 9 random characters in prod, `riscv-runner-ci-staging-` plus 9 in staging) are deleted. The prod prefix is also a prefix of the staging names, so the check matches the whole name. |
 | 5 | `DeleteTerminalPods` | Deletes Succeeded/Failed pods past `PodDeleteGrace` (6h). |
 
 ### Health checks

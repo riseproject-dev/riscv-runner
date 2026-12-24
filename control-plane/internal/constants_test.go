@@ -28,15 +28,43 @@ func TestEnv(t *testing.T) {
 }
 
 func TestLoadConfig_Stage(t *testing.T) {
-	for prod, want := range map[string][2]string{
-		"true": {"prod", "rise-riscv-runner-"},
-		"":     {"staging", "rise-riscv-runner-staging-"},
+	for prod, want := range map[string][3]string{
+		"true": {"prod", "riscv-runner-ci-", "riscv-runner-mcp-"},
+		"":     {"staging", "riscv-runner-ci-staging-", "riscv-runner-mcp-staging-"},
 	} {
 		vars := map[string]string{"PROD": prod, "POSTGRES_URL": "p", "K8S_KUBECONFIG": "k"}
 		env := NewEnv(func(k string) string { return vars[k] })
 		cfg := LoadConfig(env)
-		if env.Err() != nil || cfg.PostgresSchema != want[0] || cfg.Stage() != want[0] || cfg.RunnerPrefix != want[1] || cfg.LogLevel != "INFO" {
+		if env.Err() != nil || cfg.PostgresSchema != want[0] || cfg.Stage() != want[0] ||
+			cfg.PodPrefix(WorkloadCI) != want[1] || cfg.PodPrefix(WorkloadMCP) != want[2] || cfg.LogLevel != "INFO" {
 			t.Errorf("PROD=%q: %+v err=%v", prod, cfg, env.Err())
+		}
+	}
+}
+
+func TestOwnsPodName(t *testing.T) {
+	prod, staging := Config{Prod: true}, Config{}
+	for _, c := range []struct {
+		cfg      Config
+		workload string
+		name     string
+		want     bool
+	}{
+		{prod, WorkloadCI, prod.NewPodName(WorkloadCI), true},
+		{staging, WorkloadCI, staging.NewPodName(WorkloadCI), true},
+		{prod, WorkloadMCP, prod.NewPodName(WorkloadMCP), true},
+		// The prod prefix is also a prefix of the staging names.
+		{prod, WorkloadCI, staging.NewPodName(WorkloadCI), false},
+		{staging, WorkloadCI, prod.NewPodName(WorkloadCI), false},
+		{prod, WorkloadCI, prod.NewPodName(WorkloadMCP), false},
+		{prod, WorkloadMCP, prod.NewPodName(WorkloadCI), false},
+		{prod, WorkloadCI, "riscv-runner-ci-abc", false},
+		{prod, WorkloadCI, "riscv-runner-ci-ABCDEFGHI", false},
+		{prod, WorkloadCI, "rise-riscv-runner-abcdefghi", false},
+		{prod, WorkloadCI, "my-own-runner", false},
+	} {
+		if got := c.cfg.OwnsPodName(c.workload, c.name); got != c.want {
+			t.Errorf("Prod=%v OwnsPodName(%s, %q) = %v", c.cfg.Prod, c.workload, c.name, got)
 		}
 	}
 }

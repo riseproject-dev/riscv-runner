@@ -913,22 +913,13 @@ func (d *pgCIDB) GetTotalWorkersForEntity(ctx context.Context, entityID int64) (
 
 // --- Workers ---
 
-func (d *pgCIDB) mcpMachinesTable() string {
-	return pgx.Identifier{MCPSchema(d.schema), "mcp_machines"}.Sanitize()
-}
-
-// AddWorker also refuses names held by an MCP machine: the reconcile loop
-// matches pods to workers by name, so a shared name would let CI adopt and
-// kill the MCP pod.
 func (d *pgCIDB) AddWorker(ctx context.Context, w Worker, labels []string) error {
 	sortedLabels := SortedJSON(labels)
 	tag, err := d.q(ctx).Exec(ctx, `
 		INSERT INTO workers (pod_name, provider, entity_id, entity_name, entity_type,
 		                     installation_id, repo_full_name, k8s_selector, job_labels,
 		                     k8s_image, status, created_at, updated_at)
-		SELECT $1::text, $2::provider_enum, $3::bigint, $4::text, $5::text, $6::bigint, $7::text,
-		       $8::jsonb, $9::jsonb, $10::text, 'pending', now(), now()
-		WHERE NOT EXISTS (SELECT 1 FROM `+d.mcpMachinesTable()+` WHERE pod_name = $1)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, 'pending', now(), now())
 		ON CONFLICT (pod_name) DO NOTHING
 	`, w.PodName, w.Provider, w.EntityID, w.EntityName, w.EntityType,
 		w.InstallationID, w.RepoFullName, w.K8sSelector, sortedLabels, w.K8sImage)

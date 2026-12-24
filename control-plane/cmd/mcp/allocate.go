@@ -116,7 +116,7 @@ func (a *App) reserveMachine(ctx context.Context, tok internal.MCPToken, cfg int
 		HardDeadline:   hard,
 	}
 	for range nameReservationTries {
-		m.PodName = a.Config.RunnerPrefix + internal.RandSuffix(internal.RunnerSuffixLen)
+		m.PodName = a.Config.NewPodName(internal.WorkloadMCP)
 		err := a.DB.InsertMachine(ctx, m)
 		switch {
 		case err == nil:

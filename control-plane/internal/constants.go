@@ -24,7 +24,7 @@ const (
 	LabelProvider = "riseproject.dev/provider"
 
 	// LabelWorkload splits CI and MCP pods, which otherwise share the
-	// app=rise-riscv-runner label, the namespace and the name format.
+	// app=rise-riscv-runner label and the namespace.
 	LabelWorkload = "riseproject.dev/workload"
 	WorkloadCI    = "ci"
 	WorkloadMCP   = "mcp"
@@ -52,8 +52,7 @@ const (
 	ProviderOpenKylin = "openkylin"
 )
 
-// RunnerSuffixLen is the random part of a pod name. CI workers and MCP
-// machines share the format so names stay unique across both workloads.
+// RunnerSuffixLen is the random part of a pod name.
 const RunnerSuffixLen = 9
 
 // RandSuffix returns a cryptographically-random [a-z0-9] string of length n.
@@ -78,7 +77,6 @@ type Config struct {
 
 	// Derived from Prod
 	PostgresSchema string
-	RunnerPrefix   string
 }
 
 // Env reads environment variables and collects every missing required one,
@@ -136,12 +134,42 @@ func (cfg Config) Stage() string {
 	return "staging"
 }
 
-// ApplyStage derives the schema and pod-name prefix from Prod.
+// ApplyStage derives the schema from Prod.
 func (cfg *Config) ApplyStage() {
 	cfg.PostgresSchema = cfg.Stage()
+}
+
+// PodPrefix is the name prefix of this stage's pods for workload. Each
+// workload and stage owns its names, so no insert checks another table.
+func (cfg Config) PodPrefix(workload string) string {
 	if cfg.Prod {
-		cfg.RunnerPrefix = "rise-riscv-runner-"
-	} else {
-		cfg.RunnerPrefix = "rise-riscv-runner-staging-"
+		return "riscv-runner-" + workload + "-"
 	}
+	return "riscv-runner-" + workload + "-staging-"
+}
+
+// NewPodName returns a random pod name for workload. CI also uses it as the
+// GitHub runner name, MCP as the machine id.
+func (cfg Config) NewPodName(workload string) string {
+	return cfg.PodPrefix(workload) + RandSuffix(RunnerSuffixLen)
+}
+
+// OwnsPodName reports whether name has NewPodName's shape. A prefix test is
+// not enough: the prod prefix is also a prefix of the staging names.
+func (cfg Config) OwnsPodName(workload, name string) bool {
+	suffix, ok := strings.CutPrefix(name, cfg.PodPrefix(workload))
+	return ok && IsPodNameSuffix(suffix)
+}
+
+// IsPodNameSuffix reports whether s could have come from RandSuffix(RunnerSuffixLen).
+func IsPodNameSuffix(s string) bool {
+	if len(s) != RunnerSuffixLen {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }

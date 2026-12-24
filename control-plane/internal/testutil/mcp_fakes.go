@@ -10,14 +10,12 @@ import (
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
 
-// FakeMCPDB satisfies internal.MCPDB with in-memory rows. WorkerNames stands
-// in for the CI workers table in the name-uniqueness check.
+// FakeMCPDB satisfies internal.MCPDB with in-memory rows.
 type FakeMCPDB struct {
 	mu sync.Mutex
 
 	TokensByHash map[string]internal.MCPToken
 	Machines     map[string]internal.MCPMachine
-	WorkerNames  map[string]bool
 
 	OnInsertMachine func(internal.MCPMachine) error
 }
@@ -26,7 +24,6 @@ func NewFakeMCPDB() *FakeMCPDB {
 	return &FakeMCPDB{
 		TokensByHash: map[string]internal.MCPToken{},
 		Machines:     map[string]internal.MCPMachine{},
-		WorkerNames:  map[string]bool{},
 	}
 }
 
@@ -85,7 +82,7 @@ func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine) er
 	if tok != nil && f.countActiveLocked(m.TokenID) >= tok.MaxMachines {
 		return internal.ErrMCPQuotaExceeded
 	}
-	if _, dup := f.Machines[m.PodName]; dup || f.WorkerNames[m.PodName] {
+	if _, dup := f.Machines[m.PodName]; dup {
 		return internal.ErrDuplicatePodName
 	}
 	m.Status = internal.MCPMachineProvisioning

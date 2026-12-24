@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestPhase3_OfflineRunnerPastTimeoutFails(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	stale := time.Now().Add(-2 * internal.RunnerRegistrationTimeout)
 
-	w := pendingWorker("rise-riscv-runner-staging-abc", &stale)
+	w := pendingWorker("riscv-runner-ci-staging-abc000000", &stale)
 	pod := runningPod(w.PodName)
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
@@ -64,7 +65,7 @@ func TestPhase3_OnlineIdleRunnerPastTimeoutFails(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	stale := time.Now().Add(-2 * internal.RunnerPendingTimeout)
 
-	w := pendingWorker("rise-riscv-runner-staging-xyz", &stale)
+	w := pendingWorker("riscv-runner-ci-staging-xyz000000", &stale)
 	pod := runningPod(w.PodName)
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
@@ -85,7 +86,7 @@ func TestPhase3_OnlineIdleRunnerPastTimeoutFails(t *testing.T) {
 // TestPhase2_RunningPhaseTransitionsPendingToRunning covers PodPhaseSync.
 func TestPhase2_RunningPhaseTransitionsPendingToRunning(t *testing.T) {
 	app, db, _, kube := schedTestApp()
-	w := pendingWorker("rise-riscv-runner-staging-p2", nil)
+	w := pendingWorker("riscv-runner-ci-staging-p20000000", nil)
 	w.Status = "pending"
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "pending"
@@ -102,7 +103,7 @@ func TestPhase2_RunningPhaseTransitionsPendingToRunning(t *testing.T) {
 // TestPhase2_SucceededPodMarksWorkerCompleted covers the Succeeded branch.
 func TestPhase2_SucceededPodMarksWorkerCompleted(t *testing.T) {
 	app, db, _, kube := schedTestApp()
-	w := pendingWorker("rise-riscv-runner-staging-done", nil)
+	w := pendingWorker("riscv-runner-ci-staging-done00000", nil)
 	w.Status = "running"
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
@@ -124,7 +125,7 @@ func TestPhase2_SucceededPodMarksWorkerCompleted(t *testing.T) {
 // TestPhase2_FailedPodMarksWorkerFailed covers the Failed branch.
 func TestPhase2_FailedPodMarksWorkerFailed(t *testing.T) {
 	app, db, _, kube := schedTestApp()
-	w := pendingWorker("rise-riscv-runner-staging-bad", nil)
+	w := pendingWorker("riscv-runner-ci-staging-bad000000", nil)
 	w.Status = "running"
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
@@ -142,7 +143,7 @@ func TestPhase2_FailedPodMarksWorkerFailed(t *testing.T) {
 // TestPhase3_PendingPastTimeoutFailsWithStuckPending covers ReasonPodStuckPending.
 func TestPhase3_PendingPastTimeoutFailsWithStuckPending(t *testing.T) {
 	app, db, _, kube := schedTestApp()
-	w := pendingWorker("rise-riscv-runner-staging-pending", nil)
+	w := pendingWorker("riscv-runner-ci-staging-pending00", nil)
 	w.Status = "pending"
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "pending"
@@ -163,7 +164,7 @@ func TestPhase3_PendingPastTimeoutFailsWithStuckPending(t *testing.T) {
 func TestPhase3_RunningNotGHKnownWithinTimeout(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	recent := time.Now().Add(-10 * time.Second)
-	w := pendingWorker("rise-riscv-runner-staging-fresh", &recent)
+	w := pendingWorker("riscv-runner-ci-staging-fresh0000", &recent)
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
 	kube.PodsByName[w.PodName] = runningPod(w.PodName)
@@ -184,7 +185,7 @@ func TestPhase3_RunningNotGHKnownWithinTimeout(t *testing.T) {
 func TestPhase3_PodHasRunJobSelfUnregistered(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	stale := time.Now().Add(-2 * internal.RunnerRegistrationTimeout)
-	w := pendingWorker("rise-riscv-runner-staging-selfunreg", &stale)
+	w := pendingWorker("riscv-runner-ci-staging-selfunreg", &stale)
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
 	db.JobExistsByPod[w.PodName] = true
@@ -202,7 +203,7 @@ func TestPhase3_PodHasRunJobSelfUnregistered(t *testing.T) {
 func TestPhase3_OnlineBusyIsHealthy(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	stale := time.Now().Add(-2 * internal.RunnerPendingTimeout)
-	w := pendingWorker("rise-riscv-runner-staging-busy", &stale)
+	w := pendingWorker("riscv-runner-ci-staging-busy00000", &stale)
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
 	kube.PodsByName[w.PodName] = runningPod(w.PodName)
@@ -221,7 +222,7 @@ func TestPhase3_OnlineBusyIsHealthy(t *testing.T) {
 func TestPhase3_UnknownRunnerStatusStillFails(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	stale := time.Now().Add(-2 * internal.RunnerRegistrationTimeout)
-	w := pendingWorker("rise-riscv-runner-staging-unknown", &stale)
+	w := pendingWorker("riscv-runner-ci-staging-unknown00", &stale)
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"
 	kube.PodsByName[w.PodName] = runningPod(w.PodName)
@@ -240,16 +241,19 @@ func TestPhase3_UnknownRunnerStatusStillFails(t *testing.T) {
 func TestPhase4_GitHubCleanup_DeletesUnknownRunners(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	// One healthy worker we'll leave alone
-	w := pendingWorker("rise-riscv-runner-staging-keep", nil)
+	w := pendingWorker("riscv-runner-ci-staging-keep00000", nil)
 	w.Status = "completed"
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "completed"
 
 	gh.OnListRunnersOrgGroup = func(_, _ string, _ int64) ([]internal.GHRunner, error) {
 		return []internal.GHRunner{
-			{ID: 1, Name: w.PodName, Status: "offline"},                   // matches completed worker → delete
-			{ID: 2, Name: "rise-riscv-runner-staging-ghost", Status: "x"}, // no worker row → delete
-			{ID: 3, Name: "unrelated-runner", Status: "x"},                // wrong prefix → skip
+			{ID: 1, Name: w.PodName, Status: "offline"},                     // matches completed worker → delete
+			{ID: 2, Name: "riscv-runner-ci-staging-ghost0000", Status: "x"}, // no worker row → delete
+			{ID: 3, Name: "unrelated-runner", Status: "x"},                  // not ours → skip
+			{ID: 4, Name: "riscv-runner-ci-ghost0000", Status: "x"},         // prod's → skip
+			{ID: 5, Name: "riscv-runner-mcp-staging-ghost0000", Status: "x"},
+			{ID: 6, Name: "rise-riscv-runner-staging-ghost0000", Status: "x"},
 		}, nil
 	}
 	deletes := []int64{}
@@ -260,7 +264,7 @@ func TestPhase4_GitHubCleanup_DeletesUnknownRunners(t *testing.T) {
 
 	// Force HealthChecks to populate cache: add an active worker to the
 	// same scope so HealthChecks visits the key.
-	active := pendingWorker("rise-riscv-runner-staging-active", nil)
+	active := pendingWorker("riscv-runner-ci-staging-active000", nil)
 	active.Status = "running"
 	db.Workers = append(db.Workers, active)
 	db.WorkerStatus[active.PodName] = "running"
@@ -269,8 +273,9 @@ func TestPhase4_GitHubCleanup_DeletesUnknownRunners(t *testing.T) {
 	if err := app.syncWorkersState(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(deletes) < 2 {
-		t.Errorf("expected DeleteRunnerOrg for completed + ghost, got %v", deletes)
+	slices.Sort(deletes)
+	if !slices.Equal(deletes, []int64{1, 2}) {
+		t.Errorf("expected DeleteRunnerOrg for completed + ghost only, got %v", deletes)
 	}
 }
 
@@ -305,20 +310,21 @@ func TestPhase5_SkipsNonTerminalAndFreshTerminal(t *testing.T) {
 	}
 }
 
-// TestFetchGHRunners_UserScopeFiltersPrefix covers the user/repo branch.
-func TestFetchGHRunners_UserScopeFiltersPrefix(t *testing.T) {
+// TestFetchGHRunners_UserScopeKeepsAll checks the repo listing is not
+// filtered by name: workers named before a naming change must still match.
+func TestFetchGHRunners_UserScopeKeepsAll(t *testing.T) {
 	app, _, gh, _ := schedTestApp()
 	gh.OnListRunnersRepo = func(string, string) ([]internal.GHRunner, error) {
 		return []internal.GHRunner{
-			{ID: 1, Name: "rise-riscv-runner-staging-good"},
-			{ID: 2, Name: "other-runner"},
+			{ID: 1, Name: "riscv-runner-ci-staging-good00000"},
+			{ID: 2, Name: "rise-riscv-runner-staging-old000000"},
 		}, nil
 	}
 	cache := map[orgRunnerKey]map[string]internal.GHRunner{}
 	key := orgRunnerKey{EntityType: internal.EntityUser, EntityName: "luhenry", RepoFullName: "luhenry/r"}
 	got := app.fetchGHRunners(context.Background(), key, "tok", cache)
-	if len(got) != 1 {
-		t.Errorf("expected prefix filter, got %v", got)
+	if len(got) != 2 {
+		t.Errorf("expected both runners, got %v", got)
 	}
 }
 
@@ -395,7 +401,7 @@ func TestDeleteGHRunner_FailureReturnsFalse(t *testing.T) {
 func TestFailAndCleanup_GitHubDeleteFailureAborts(t *testing.T) {
 	app, db, gh, kube := schedTestApp()
 	gh.OnDeleteRunnerOrg = func(_, _ string, _ int64) error { return errBoom }
-	w := pendingWorker("rise-riscv-runner-staging-busy", nil)
+	w := pendingWorker("riscv-runner-ci-staging-busy00000", nil)
 	pod := runningPod(w.PodName)
 	kube.PodsByName[w.PodName] = pod
 	app.failAndCleanup(context.Background(), w, pod, "tok",
@@ -414,7 +420,7 @@ func TestFailAndCleanup_GitHubDeleteFailureAborts(t *testing.T) {
 // view and does nothing further. (Phases re-fetch their snapshot.)
 func TestSyncWorkersState_PhasesIsolated(t *testing.T) {
 	app, db, _, _ := schedTestApp()
-	w := pendingWorker("rise-riscv-runner-staging-orphan", nil)
+	w := pendingWorker("riscv-runner-ci-staging-orphan000", nil)
 	w.Status = "running"
 	db.Workers = []internal.Worker{w}
 	db.WorkerStatus[w.PodName] = "running"

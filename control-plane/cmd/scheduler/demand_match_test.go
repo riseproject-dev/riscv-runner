@@ -18,7 +18,7 @@ func schedTestApp() (*App, *testutil.FakeCIDB, *testutil.FakeGH, *testutil.FakeK
 	gh := &testutil.FakeGH{}
 	kube := testutil.NewFakeKube()
 	app := &App{
-		Config: internal.CIConfig{Config: internal.Config{Prod: false, RunnerPrefix: "rise-riscv-runner-staging-"}, RunnerGroup: "RISE RISC-V Runners (staging)"},
+		Config: internal.CIConfig{Config: internal.Config{Prod: false}, RunnerGroup: "RISE RISC-V Runners (staging)"},
 		DB:     db, GH: gh, K8s: kube,
 	}
 	return app, db, gh, kube

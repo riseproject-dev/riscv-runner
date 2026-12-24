@@ -123,8 +123,8 @@ func TestLoadCIConfig_AllRequiredPresentProd(t *testing.T) {
 	if !cfg.Prod || cfg.PostgresSchema != "prod" {
 		t.Errorf("prod path off: %+v", cfg)
 	}
-	if cfg.RunnerPrefix != "rise-riscv-runner-" {
-		t.Errorf("runner prefix: %q", cfg.RunnerPrefix)
+	if p := cfg.PodPrefix(WorkloadCI); p != "riscv-runner-ci-" {
+		t.Errorf("runner prefix: %q", p)
 	}
 	if !strings.Contains(cfg.ImageUbuntu24, "/ci/ubuntu-24.04:prod") {
 		t.Errorf("image24: %q", cfg.ImageUbuntu24)
@@ -155,8 +155,8 @@ func TestLoadCIConfig_StagingDefaults(t *testing.T) {
 	if cfg.Prod || cfg.PostgresSchema != "staging" {
 		t.Errorf("expected staging: %+v", cfg)
 	}
-	if cfg.RunnerPrefix != "rise-riscv-runner-staging-" {
-		t.Errorf("staging prefix: %q", cfg.RunnerPrefix)
+	if p := cfg.PodPrefix(WorkloadCI); p != "riscv-runner-ci-staging-" {
+		t.Errorf("staging prefix: %q", p)
 	}
 	if cfg.LogLevel != "INFO" {
 		t.Errorf("default loglevel should be INFO: %q", cfg.LogLevel)
@@ -517,20 +517,6 @@ func TestAddWorker_DuplicateError(t *testing.T) {
 	err := db.AddWorker(context.Background(), Worker{PodName: "p"}, nil)
 	if !errors.Is(err, ErrDuplicatePodName) {
 		t.Fatalf("expected ErrDuplicatePodName, got %v", err)
-	}
-}
-
-func TestAddWorker_ChecksMCPMachines(t *testing.T) {
-	db, mock := newMockDB(t)
-	mock.ExpectExec(`INSERT INTO workers.*WHERE NOT EXISTS \(SELECT 1 FROM "mcp-staging"\."mcp_machines" WHERE pod_name = \$1\)`).
-		WithArgs(anyN(10)...).
-		WillReturnResult(pgxmock.NewResult("INSERT", 0))
-	err := db.AddWorker(context.Background(), Worker{PodName: "p"}, nil)
-	if !errors.Is(err, ErrDuplicatePodName) {
-		t.Fatalf("expected ErrDuplicatePodName, got %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
 	}
 }
 

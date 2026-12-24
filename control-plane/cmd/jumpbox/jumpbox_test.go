@@ -25,8 +25,8 @@ import (
 )
 
 const (
-	podA = "rise-riscv-runner-aaaaaaaaa"
-	podB = "rise-riscv-runner-staging-bbbbbbbbb"
+	podA = "riscv-runner-mcp-aaaaaaaaa"
+	podB = "riscv-runner-mcp-staging-bbbbbbbbb"
 )
 
 type fakeLookup struct {

@@ -208,8 +208,7 @@ func (a *App) reserveRunnerName(ctx context.Context, j internal.Job, labels []st
 		repoPtr = &repoFullName
 	}
 	for i := 0; i < 5; i++ {
-		suffix := internal.RandSuffix(internal.RunnerSuffixLen)
-		candidate := a.Config.RunnerPrefix + suffix
+		candidate := a.Config.NewPodName(internal.WorkloadCI)
 		w := internal.Worker{
 			PodName:        candidate,
 			Provider:       j.Provider,

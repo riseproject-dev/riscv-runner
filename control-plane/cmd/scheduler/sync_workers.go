@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
@@ -220,9 +219,7 @@ func (a *App) fetchGHRunners(ctx context.Context, key orgRunnerKey, token string
 			return out
 		}
 		for _, r := range list {
-			if strings.HasPrefix(r.Name, a.Config.RunnerPrefix) {
-				out[r.Name] = r
-			}
+			out[r.Name] = r
 		}
 	default:
 		panic("unhandled EntityType: " + string(key.EntityType))
@@ -386,7 +383,7 @@ func (a *App) GitHubCleanup(ctx context.Context, workers map[string]internal.Wor
 			continue
 		}
 		for name, r := range ghRunners {
-			if !strings.HasPrefix(name, a.Config.RunnerPrefix) {
+			if !a.Config.OwnsPodName(internal.WorkloadCI, name) {
 				continue
 			}
 			w, known := workers[name]

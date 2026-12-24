@@ -357,7 +357,7 @@ func TestListRunnersRepo_NoPaginationHeader(t *testing.T) {
 	gh, mux, _ := newTestClient(t)
 	mux.HandleFunc("/repos/user/proj/actions/runners", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"runners": []map[string]any{
-			{"id": 9, "name": "rise-riscv-runner-staging-abc", "status": "online", "busy": true},
+			{"id": 9, "name": "riscv-runner-ci-staging-abc000000", "status": "online", "busy": true},
 		}})
 	})
 	out, err := gh.ListRunnersRepo(context.Background(), "tok", "user/proj")

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var podNameRE = regexp.MustCompile(`^rise-riscv-runner-(staging-)?[a-z0-9]{9}$`)
+var podNameRE = regexp.MustCompile(`^riscv-runner-mcp-(staging-)?[a-z0-9]{9}$`)
 
 type Config struct {
 	PodName   string

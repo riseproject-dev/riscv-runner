@@ -235,7 +235,7 @@ func TestMCP_AllocateLifecycle(t *testing.T) {
 	if out.Status != "ready" || out.ReadyAt == nil || out.Connection == nil {
 		t.Fatalf("allocate output = %s", raw)
 	}
-	if !machineIDRe.MatchString(out.MachineID) || !strings.HasPrefix(out.MachineID, "rise-riscv-runner-staging-") {
+	if !e.app.Config.OwnsPodName(internal.WorkloadMCP, out.MachineID) || !strings.HasPrefix(out.MachineID, "riscv-runner-mcp-staging-") {
 		t.Errorf("machine_id %q", out.MachineID)
 	}
 
@@ -378,7 +378,7 @@ func TestMCP_Quota(t *testing.T) {
 	}
 }
 
-func TestMCP_NameCollisionWithCIWorker(t *testing.T) {
+func TestMCP_NameCollisionRetries(t *testing.T) {
 	e := newTestEnv(t)
 	e.app.ReadyWait = 10 * time.Millisecond
 	tries := 0
@@ -417,9 +417,9 @@ func TestMCP_AllocatePodFailedWhileProvisioning(t *testing.T) {
 
 func TestLookup_Contract(t *testing.T) {
 	e := newTestEnv(t)
-	e.db.PutMachine(internal.MCPMachine{PodName: "rise-riscv-runner-staging-aaaaaaaaa", Status: internal.MCPMachineReady,
+	e.db.PutMachine(internal.MCPMachine{PodName: "riscv-runner-mcp-staging-aaaaaaaaa", Status: internal.MCPMachineReady,
 		AgentKeyFP: "SHA256:agent", PodKeyFP: "SHA256:pod"})
-	e.db.PutMachine(internal.MCPMachine{PodName: "rise-riscv-runner-staging-bbbbbbbbb", Status: internal.MCPMachineFinished,
+	e.db.PutMachine(internal.MCPMachine{PodName: "riscv-runner-mcp-staging-bbbbbbbbb", Status: internal.MCPMachineFinished,
 		AgentKeyFP: "SHA256:gone", PodKeyFP: "SHA256:gonepod"})
 
 	if resp := e.postJSON(t, "/jb/v1/lookup", "wrong", lookupRequest{Fingerprints: []string{"SHA256:agent"}}); resp.StatusCode != 401 {
@@ -443,8 +443,8 @@ func TestLookup_Contract(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]map[string]string{
-		"SHA256:agent": {"role": "agent", "pod_name": "rise-riscv-runner-staging-aaaaaaaaa"},
-		"SHA256:pod":   {"role": "pod", "pod_name": "rise-riscv-runner-staging-aaaaaaaaa"},
+		"SHA256:agent": {"role": "agent", "pod_name": "riscv-runner-mcp-staging-aaaaaaaaa"},
+		"SHA256:pod":   {"role": "pod", "pod_name": "riscv-runner-mcp-staging-aaaaaaaaa"},
 	}
 	if len(got["keys"]) != len(want) {
 		t.Fatalf("keys = %v", got["keys"])
@@ -461,11 +461,11 @@ func TestLookup_Contract(t *testing.T) {
 func TestRunnerAPI_Contract(t *testing.T) {
 	e := newTestEnv(t)
 	now := time.Now().UTC()
-	name := "rise-riscv-runner-staging-ccccccccc"
+	name := "riscv-runner-mcp-staging-ccccccccc"
 	e.db.PutMachine(internal.MCPMachine{PodName: name, Status: internal.MCPMachineProvisioning,
 		PodTokenHash: hashToken("riscv_runner_pod_x"), CreatedAt: now,
 		LeaseDeadline: now.Add(time.Minute), HardDeadline: now.Add(time.Hour)})
-	e.db.PutMachine(internal.MCPMachine{PodName: "rise-riscv-runner-staging-ddddddddd", Status: internal.MCPMachineFailed,
+	e.db.PutMachine(internal.MCPMachine{PodName: "riscv-runner-mcp-staging-ddddddddd", Status: internal.MCPMachineFailed,
 		PodTokenHash: hashToken("riscv_runner_pod_dead")})
 
 	cases := []struct {
@@ -474,9 +474,9 @@ func TestRunnerAPI_Contract(t *testing.T) {
 	}{
 		{"/runner/v1/ready", "", name, 401},
 		{"/runner/v1/ready", "riscv_runner_pod_unknown", name, 401},
-		{"/runner/v1/ready", "riscv_runner_pod_x", "rise-riscv-runner-staging-zzzzzzzzz", 403},
-		{"/runner/v1/pulse", "riscv_runner_pod_dead", "rise-riscv-runner-staging-ddddddddd", 410},
-		{"/runner/v1/ready", "riscv_runner_pod_dead", "rise-riscv-runner-staging-ddddddddd", 410},
+		{"/runner/v1/ready", "riscv_runner_pod_x", "riscv-runner-mcp-staging-zzzzzzzzz", 403},
+		{"/runner/v1/pulse", "riscv_runner_pod_dead", "riscv-runner-mcp-staging-ddddddddd", 410},
+		{"/runner/v1/ready", "riscv_runner_pod_dead", "riscv-runner-mcp-staging-ddddddddd", 410},
 	}
 	for _, c := range cases {
 		if resp := e.postJSON(t, c.path, c.token, map[string]string{"pod_name": c.pod}); resp.StatusCode != c.want {
@@ -548,7 +548,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.KeyType != "rsa-4096" || cfg.JBAddr() != internal.MCPJumpboxHost+":2022" || cfg.PublicURL != "https://as.example" ||
-		internal.MCPSchema(cfg.PostgresSchema) != "mcp-prod" || cfg.RunnerPrefix != "rise-riscv-runner-" ||
+		internal.MCPSchema(cfg.PostgresSchema) != "mcp-prod" || cfg.PodPrefix(internal.WorkloadMCP) != "riscv-runner-mcp-" ||
 		cfg.RunnerImage != "ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:prod" {
 		t.Errorf("cfg = %+v", cfg)
 	}
@@ -632,22 +632,22 @@ func TestBuildConnection_NonDefaultPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Config{JBHost: "jb.example", JBPort: 2222, JBHostKeys: []string{"ssh-rsa AAAA"}}
-	c := buildConnection(cfg, "rise-riscv-runner-abcdefghi", kp, "ssh-rsa BBBB")
+	c := buildConnection(cfg, "riscv-runner-mcp-abcdefghi", kp, "ssh-rsa BBBB")
 	if !strings.HasPrefix(c.KnownHosts, "[jb.example]:2222 ssh-rsa AAAA\n") {
 		t.Errorf("known_hosts %q", c.KnownHosts)
 	}
 	if !strings.Contains(c.SSHConfig, "-p 2222 -W %h:%p jump@jb.example") {
 		t.Errorf("ssh_config %q", c.SSHConfig)
 	}
-	c = buildConnection(Config{JBHost: "jb.example", JBPort: 22}, "rise-riscv-runner-abcdefghi", kp, "ssh-rsa BBBB")
-	want := `Host rise-riscv-runner-abcdefghi
+	c = buildConnection(Config{JBHost: "jb.example", JBPort: 22}, "riscv-runner-mcp-abcdefghi", kp, "ssh-rsa BBBB")
+	want := `Host riscv-runner-mcp-abcdefghi
   User runner
-  IdentityFile ~/.ssh/rise-riscv-runner-abcdefghi
+  IdentityFile ~/.ssh/riscv-runner-mcp-abcdefghi
   IdentitiesOnly yes
   UserKnownHostsFile ~/.ssh/rise-riscv-runner_known_hosts
   StrictHostKeyChecking yes
   ServerAliveInterval 60
-  ProxyCommand ssh -i ~/.ssh/rise-riscv-runner-abcdefghi -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.ssh/rise-riscv-runner_known_hosts -o StrictHostKeyChecking=yes -W %h:%p jump@jb.example
+  ProxyCommand ssh -i ~/.ssh/riscv-runner-mcp-abcdefghi -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.ssh/rise-riscv-runner_known_hosts -o StrictHostKeyChecking=yes -W %h:%p jump@jb.example
 `
 	if c.SSHConfig != want {
 		t.Errorf("ssh_config:\n%s\nwant:\n%s", c.SSHConfig, want)

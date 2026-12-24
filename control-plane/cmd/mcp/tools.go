@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -34,8 +33,6 @@ const (
 	leaseExtension    = 15 * time.Minute
 	keepaliveMaxLease = 60 * time.Minute
 )
-
-var machineIDRe = regexp.MustCompile(`^rise-riscv-runner-(staging-)?[a-z0-9]{9}$`)
 
 // toolError is a tool error. Anything else a tool returns is reported as
 // "internal" without its message, which may hold infrastructure details.
@@ -242,7 +239,7 @@ func (a *App) ownedMachine(ctx context.Context, req *mcp.CallToolRequest, id str
 	if err != nil {
 		return internal.MCPMachine{}, err
 	}
-	if !machineIDRe.MatchString(id) {
+	if !a.Config.OwnsPodName(internal.WorkloadMCP, id) {
 		return internal.MCPMachine{}, errorf(codeNotFound, "no machine %q", id)
 	}
 	m, ok, err := a.DB.GetMachine(ctx, id)

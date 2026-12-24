@@ -156,9 +156,8 @@ type MCPRunnerSpec struct {
 	Secret map[string][]byte
 }
 
-// MCPSchema is the schema holding the MCP tables next to a CI schema. Both
-// live in one database under the same credentials, so each workload can
-// check the other's pod names.
+// MCPSchema is the schema holding the MCP tables next to a CI schema, in the
+// same database under the same credentials.
 func MCPSchema(ciSchema string) string { return "mcp-" + ciSchema }
 
 // MCPRenewedLease is the lease arithmetic of every renewal: never shorter than
@@ -178,8 +177,6 @@ func MCPRenewedLease(lease, hard, until time.Time) time.Time {
 // allocation service opens it, and it needs no LISTEN connection.
 type pgMCPDB struct {
 	pool pgxPool
-	// ciSchema is where the CI workers table lives, for the name check.
-	ciSchema string
 }
 
 // OpenMCPDB creates a pool on the CI database with the MCP schema as the
@@ -189,7 +186,7 @@ func OpenMCPDB(ctx context.Context, cfg Config) (MCPDB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &pgMCPDB{pool: pool, ciSchema: cfg.PostgresSchema}, nil
+	return &pgMCPDB{pool: pool}, nil
 }
 
 func (d *pgMCPDB) Close() { d.pool.Close() }
@@ -297,15 +294,11 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
 		return ErrMCPQuotaExceeded
 	}
 
-	// The CI scheduler matches pods to workers rows by name, so a name it
-	// has ever used must not be reused here.
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO mcp_machines (pod_name, token_id, config, status, agent_key_fp, agent_public_key,
 		                          pod_key_fp, pod_token_hash, host_public_key, created_at,
 		                          lease_deadline, hard_deadline)
-		SELECT $1::text, $2::text, $3::text, 'provisioning', $4::text, $5::text,
-		       $6::text, $7::bytea, $8::text, $9::timestamptz, $10::timestamptz, $11::timestamptz
-		WHERE NOT EXISTS (SELECT 1 FROM `+pgx.Identifier{d.ciSchema, "workers"}.Sanitize()+` WHERE pod_name = $1)
+		VALUES ($1, $2, $3, 'provisioning', $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (pod_name) DO NOTHING
 	`, m.PodName, m.TokenID, m.Config, m.AgentKeyFP, m.AgentPublicKey,
 		m.PodKeyFP, m.PodTokenHash, m.HostPublicKey, m.CreatedAt, m.LeaseDeadline, m.HardDeadline)
