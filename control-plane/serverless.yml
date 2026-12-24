@@ -51,10 +51,10 @@ custom:
       scalingOption:
         type: concurrentRequests
         threshold: 80
-      # The only secret a container is given: the API key minted by
-      # bin/deploy.sh, which it reads Secret Manager with.
+      # The only secret a container is given: the API key it reads Secret
+      # Manager with, which is the key this deploy runs with.
       secret:
-        SECRET_MANAGER_API_KEY: ${env:RUNTIME_SCW_SECRET_KEY}
+        SECRET_MANAGER_API_KEY: ${env:SCW_SECRET_KEY}
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
         PROD_URL: ${env:PROD_URL}
@@ -81,7 +81,7 @@ custom:
       minScale: 1
       maxScale: 1
       secret:
-        SECRET_MANAGER_API_KEY: ${env:RUNTIME_SCW_SECRET_KEY}
+        SECRET_MANAGER_API_KEY: ${env:SCW_SECRET_KEY}
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
@@ -108,7 +108,7 @@ custom:
       minScale: 1
       maxScale: 1
       secret:
-        SECRET_MANAGER_API_KEY: ${env:RUNTIME_SCW_SECRET_KEY}
+        SECRET_MANAGER_API_KEY: ${env:SCW_SECRET_KEY}
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}

@@ -134,9 +134,9 @@ The machine configs offered to agents are the `MCPMachineConfigs` table in [`int
 
 ## Deploy
 
-Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes the images, runs [`bin/deploy.sh staging`](bin/deploy.sh), triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
+Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes the images, runs `npx serverless deploy --stage=staging`, triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
 
-`deploy.sh` mints a Scaleway API key for the stage's runtime IAM application, runs `npx serverless deploy` with it as the containers' `SECRET_MANAGER_API_KEY`, and deletes the keys of earlier deploys once every container is ready. A failed deploy keeps its key, since some containers may already use it; the next successful deploy removes it. See [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets).
+The deploy gives the containers one secret: the Scaleway API key it runs with (the `RISCV_RUNNER_SCW_SECRET_KEY` GitHub secret), as their `SECRET_MANAGER_API_KEY`. See [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets).
 
 The Scaleway deployment spec is [`serverless.yml`](serverless.yml). The `scheduler` container is pinned to `minScale=1 maxScale=1` so the `LOCK TABLE workers` invariant is trivially preserved.
 

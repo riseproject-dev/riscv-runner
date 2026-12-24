@@ -127,7 +127,7 @@ func TestScwSecrets_Enabled(t *testing.T) {
 }
 
 func TestScwSecrets_Retries(t *testing.T) {
-	// A key minted seconds ago can be refused before IAM knows it.
+	// A key created moments ago can be refused before IAM knows it.
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
 		f, s := newFakeSecretManager(t)
 		f.failures, f.failWith = 2, status

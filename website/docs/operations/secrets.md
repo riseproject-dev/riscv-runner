@@ -12,10 +12,9 @@ Where each secret lives, how the services get it, and how to change one.
 
 Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the source of truth. `ghfe`, `scheduler` and `mcp` read it themselves:
 
-1. The deploy job runs [`control-plane/bin/deploy.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/bin/deploy.sh). It mints a Scaleway API key for the stage's runtime IAM application (`rise-riscv-runner-app-staging` or `rise-riscv-runner-app-prod`), which may only read Secret Manager.
-2. That key is the only secret a container is given, as `SECRET_MANAGER_API_KEY`. The secrets it must read are named by ID in plain variables (`POSTGRES_URL_SECRET_ID` and so on, in [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)).
+1. The deploy job gives each container one secret: the Scaleway API key in the `RISCV_RUNNER_SCW_SECRET_KEY` GitHub secret, as `SECRET_MANAGER_API_KEY`. It is the key the job itself deploys with.
+2. The secrets a container must read are named by ID in plain variables (`POSTGRES_URL_SECRET_ID` and so on, in [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)).
 3. At startup, each binary reads the secrets it uses, and only those. If one cannot be read, the binary exits, the deploy fails, and the previous version keeps serving.
-4. Once every container is ready, the deploy deletes the keys minted by earlier deploys. Each stage therefore holds one runtime key, replaced at every deploy.
 
 What follows from this:
 
@@ -23,6 +22,7 @@ What follows from this:
 - **Three secrets accept an old and a new value together**: the webhook secret, the trace secret and the jumpbox token. The binaries accept every enabled version of these, so the other side (GitHub, the jumpbox, operators) can switch without an outage. For every other secret the binaries read the newest enabled version, and the issuing system (GitHub, PostgreSQL, Kubernetes, Scaleway) is what accepts old and new together.
 - **A version left enabled is a value left valid.** After a change, old versions are deleted (`sm_prune`), and `sm_status` checks that every secret holds exactly one.
 - **A cold start needs Secret Manager.** If it is down, a container that starts (after a deploy, or `ghfe` scaling up from zero) fails until it is back. Running instances are not affected.
+- **The containers hold the key that deploys them.** It can read every secret of the project and change the containers. A key of their own, limited to reading Secret Manager, is not in place yet.
 - **Deploys are rolling.** Scaleway starts the new instance, sends it traffic once it answers `/health`, then stops the old one. `scheduler` and `mcp` briefly run two instances.
 
 ## Inventory
@@ -40,13 +40,13 @@ Read by the services at startup:
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
 | Jumpbox token, staging | `rise-riscv-runner-jumpbox-staging-mcp-token` (`f9996b47-e44c-44a5-a5b4-0a502bbb5d69`) | staging `mcp`, the jumpbox | a random value |
 | Jumpbox token, prod | `rise-riscv-runner-jumpbox-prod-mcp-token` (`219fd116-ffce-45e3-8f07-717b7bd3d536`) | prod `mcp`, the jumpbox | a random value |
-| Runtime API key | nowhere: it exists only in the containers | `ghfe`, `scheduler`, `mcp` | each deploy |
+| Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
 
 | GitHub secret | Secret Manager copy (ID) | Used by |
 |---|---|---|
-| `RISCV_RUNNER_SCW_SECRET_KEY` | none: a lost key is replaced, not recovered | `deploy.sh`, to deploy and to mint the runtime key (the CI IAM application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
+| `RISCV_RUNNER_SCW_SECRET_KEY` | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`) | the control-plane deploy, which also gives it to the containers |
 | `RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY` | `rise-riscv-runner-kubeconfig-staging-gh-deploy` (`a8b0d918-39fa-4c1a-827c-2849ac4d43e1`) | staging device-plugin deploy |
 | `RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY` | `rise-riscv-runner-kubeconfig-gh-deploy` (`a37829b7-3482-4615-86a2-745c8d740aab`) | prod device-plugin deploy |
 | `RISEPROJECT_GHA_TESTING_APP_CLIENT_ID`, `RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY` | none | `deploy-runner.yml` (`test-runner`): GitHub App with `administration: write` on this repository, to register the smoke-test runner |
@@ -60,7 +60,7 @@ Outside both:
 | Jumpbox Scaleway API key (IAM application `rise-riscv-runner-jumpbox`) | user-data `scw-secret-key` of the `riscv-runner-jumpbox` VM | the jumpbox VM, to read its secrets |
 | MCP agent tokens | Secret Manager `rise-riscv-runner-mcp-staging-agent-token` (`7dc69ac0-6e10-41ae-832d-d64e14c617be`) and `rise-riscv-runner-mcp-prod-agent-token` (`78db1d44-c777-4c7f-9b58-bd741134abd8`); their SHA-256 in the `tokens` table of `mcp-staging` and `mcp-prod` | MCP agents |
 
-Both runtime applications and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
+The CI application (and so every container) and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
 
 ## Changing a secret
 
@@ -124,11 +124,10 @@ Run the **Revoke** block of each secret you changed.
 deploy
 ```
 
-Then run the **Check** block of each secret you changed, and these two:
+Then run the **Check** block of each secret you changed, and this one:
 
 ```bash
 sm_status
-runtime_keys
 ```
 
 Every line must print `OK`. `sm_status` fails for a secret that still holds an old version: run `sm_prune <name>` for it. Then delete the private folder and close the terminal:
@@ -399,22 +398,22 @@ done
 
 ### Scaleway API keys
 
-**The runtime keys** need no step of their own: every deploy mints a new one and deletes the others. To revoke the current ones, run `deploy`.
-
-**The CI key** (`RISCV_RUNNER_SCW_SECRET_KEY`) deploys the containers and mints the runtime keys. Scaleway accepts several keys per application, so the old one works until it is deleted.
+**The CI key** (`RISCV_RUNNER_SCW_SECRET_KEY`) deploys the containers, and the containers read Secret Manager with it. Scaleway accepts several keys per application, so the old one works until it is deleted.
 
 **New value**
 
 ```bash
 OLD_CI_KEYS=$(scw iam api-key list bearer-id=$CI_APP -o json | jq -r '[.[].access_key] | join(" ")'); echo "old CI keys: $OLD_CI_KEYS"
 scw iam api-key create application-id=$CI_APP default-project-id=$PROJECT description=riscv-runner-ci-$STAMP -o json | jq -j .secret_key > "$T/new/ci-scw"
+sm_add ci-scw "$T/new/ci-scw"
 gh_put RISCV_RUNNER_SCW_SECRET_KEY "$T/new/ci-scw"
 ```
 
-**Revoke.** The deploy of step 3 has proven that the new key works:
+**Revoke.** Only after the deploy of step 3 succeeded: it ran with the new key and gave it to the containers. A container that still holds a deleted key cannot restart.
 
 ```bash
 for k in $OLD_CI_KEYS; do scw iam api-key delete $k && echo "deleted $k"; done
+sm_prune ci-scw
 ```
 
 **Check**
@@ -539,14 +538,14 @@ The service is still up: Scaleway keeps the previous version serving. It does so
    | Log line | Cause | Fix |
    |---|---|---|
    | `unreadable secrets: X (secret <id>): ... HTTP 404` | The secret has no enabled version, or the ID in `serverless.yml` is wrong | Store a version (`sm_add`), or fix the ID |
-   | `unreadable secrets: ... HTTP 403` | The runtime application may not read Secret Manager | Give it back its policy ([One-time setup](#one-time-setup), step 1) |
-   | `unreadable secrets: ... HTTP 401` | The runtime key was deleted by hand | Deploy again |
+   | `unreadable secrets: ... HTTP 403` | The CI application may not read Secret Manager | Give it back its policy ([One-time setup](#one-time-setup), step 1) |
+   | `unreadable secrets: ... HTTP 401` | The key in `RISCV_RUNNER_SCW_SECRET_KEY` was deleted or has expired | Change the CI key ([Scaleway API keys](#scaleway-api-keys)) |
    | `missing required env: ...` | A variable is not set in `serverless.yml` or in the workflow | Set it |
    | `init gh:`, `init k8s:`, `init db:` | The newest version of that secret is malformed | `sm_undo <name>` deletes that version, so the previous one is read again. Then redo its **New value** block |
 
    A value that is well formed but wrong (a password PostgreSQL refuses) does not always fail the deploy. That is why each **New value** block checks the credential before it stores it.
 
-2. The Serverless plugin refuses to update a container whose last deploy failed (status `error`). Once the cause is fixed, redeploy that container by hand. It restarts with the key of the failed deploy, which was kept for this:
+2. The Serverless plugin refuses to update a container whose last deploy failed (status `error`). Once the cause is fixed, redeploy that container by hand:
 
    ```bash
    scw container container list region=fr-par -o json | jq -r '.[] | "\(.id)  \(.name)  \(.status)"'
@@ -555,47 +554,20 @@ The service is still up: Scaleway keeps the previous version serving. It does so
 
    On a `scw` older than 2.56, the last command is `scw container container deploy`.
 
-3. Run `deploy` again. A deploy that succeeds deletes every earlier runtime key, including those failed deploys left behind.
-
-`deploy.sh` refuses to mint a key when a stage already holds 10, which takes ten failed deploys in a row. Find out why they fail first. Then delete the keys in between, keeping the oldest (the last deploy that worked) and the newest, and deploy at once: until that deploy succeeds, a container that restarts may fail to read its secrets.
-
-```bash
-scw iam api-key list bearer-id=$(runtime_app staging) -o json | jq -r '.[] | "\(.access_key)  \(.created_at)  \(.description)"'
-scw iam api-key delete <access key>
-```
+3. Run `deploy` again.
 
 ## One-time setup
 
-**1. Runtime applications.** One IAM application per stage, allowed to list and read the project's secrets, and nothing else. Its ID goes in the `SCW_RUNTIME_APPLICATION_ID` variable of the GitHub environment:
+**1. Let the CI key read Secret Manager.** The containers read their secrets with it, including the list of a secret's versions:
 
 ```bash
-for env in staging prod; do
-  app=$(scw iam application create name=rise-riscv-runner-app-$env -o json | jq -r .id)
-  scw iam policy create name=rise-riscv-runner-app-$env application-id=$app \
-    rules.0.permission-set-names.0=SecretManagerReadOnly \
-    rules.0.permission-set-names.1=SecretManagerSecretAccess \
-    rules.0.project-ids.0=$PROJECT >/dev/null
-  gh variable set SCW_RUNTIME_APPLICATION_ID --env $env --repo $REPO --body $app && echo "$env runtime application: $app"
-done
+scw iam policy create name=rise-riscv-runner-ci-secrets application-id=$CI_APP \
+  rules.0.permission-set-names.0=SecretManagerReadOnly \
+  rules.0.permission-set-names.1=SecretManagerSecretAccess \
+  rules.0.project-ids.0=$PROJECT >/dev/null && echo "CI application: can read Secret Manager"
 ```
 
-**2. Let the CI key mint runtime keys.** The CI application needs `IAMApplicationManager`, which Scaleway only grants for a whole Organization:
-
-```bash
-scw iam policy create name=rise-riscv-runner-ci-api-keys application-id=$CI_APP \
-  rules.0.permission-set-names.0=IAMApplicationManager \
-  rules.0.organization-id=$(scw iam application get $CI_APP -o json | jq -r .organization_id) >/dev/null && echo "CI application: can manage application API keys"
-```
-
-With it, the CI key can create an API key for any application of the Organization. Treat `RISCV_RUNNER_SCW_SECRET_KEY` accordingly.
-
-**3. Remove the CI key from Secret Manager.** The runtime applications can read every secret of the project, so a copy of the CI key there would let a container mint keys:
-
-```bash
-scw secret secret delete 8e2b3847-2788-4d2d-9c63-7435f09e2249 region=fr-par && echo "deleted rise-riscv-runner-scw-api-key"
-```
-
-**4. One version per secret.** `ghfe` and `mcp` accept every enabled version of the webhook secret, the trace secret and the jumpbox tokens. An old version that is still enabled would be accepted again:
+**2. One version per secret.** `ghfe` and `mcp` accept every enabled version of the webhook secret, the trace secret and the jumpbox tokens. An old version that is still enabled would be accepted again:
 
 ```bash
 sm_status
@@ -603,14 +575,13 @@ sm_status
 
 Run `sm_prune <name>` for each line that prints `FAIL`, until all print `OK`.
 
-**5. Deploy**, then check that each stage holds one runtime key:
+**3. Deploy.**
 
 ```bash
 deploy
-runtime_keys
 ```
 
-**6. Delete the GitHub secrets the deploy no longer reads**, and the repository copies from before them. `not found` errors are fine:
+**4. Delete the GitHub secrets the deploy no longer reads**, and the repository copies from before them. `not found` errors are fine:
 
 ```bash
 for s in GHAPP_WEBHOOK_SECRET GHAPP_ORG_PRIVATE_KEY GHAPP_PERSONAL_PRIVATE_KEY POSTGRES_URL TRACE_API_SECRET STAGING_K8S_KUBECONFIG_GH_APP PROD_K8S_KUBECONFIG_GH_APP STAGING_MCP_JB_TOKEN_SHA256 PROD_MCP_JB_TOKEN_SHA256; do
@@ -620,7 +591,7 @@ for s in GHAPP_ORG_PRIVATE_KEY GHAPP_PERSONAL_PRIVATE_KEY GHAPP_WEBHOOK_SECRET P
 for env in staging prod; do for s in K8S_KUBECONFIG K8S_KUBECONFIG_GH_APP K8S_KUBECONFIG_GH_DEPLOY; do gh secret delete $s --repo $REPO --env $env; done; done
 ```
 
-**7. PostgreSQL roles.** Skip this if `riscv-runner-admin` already exists (`scw rdb user list instance-id=$DB_ID -o json | jq -r '.[].name'`). `riscv-runner-admin` hands out the `app_owner` role. Its password is reset each time it is used and stored nowhere.
+**5. PostgreSQL roles.** Skip this if `riscv-runner-admin` already exists (`scw rdb user list instance-id=$DB_ID -o json | jq -r '.[].name'`). `riscv-runner-admin` hands out the `app_owner` role. Its password is reset each time it is used and stored nowhere.
 
 1. Install the PostgreSQL client on the prod control plane:
 

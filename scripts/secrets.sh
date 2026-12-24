@@ -51,6 +51,7 @@ declare -A SM=(
     [kube-prod-gh-deploy]=a37829b7-3482-4615-86a2-745c8d740aab
     [agent-token-staging]=7dc69ac0-6e10-41ae-832d-d64e14c617be
     [agent-token-prod]=78db1d44-c777-4c7f-9b58-bd741134abd8
+    [ci-scw]=8e2b3847-2788-4d2d-9c63-7435f09e2249
 )
 
 ip_of() { scw instance server list zone=fr-par-2 name="$1" -o json | jq -er --arg n "$1" '.[] | select(.name == $n) | .public_ip.address'; }
@@ -112,15 +113,6 @@ deploy() {
     run=$(gh run list --repo $REPO --workflow deploy-control-plane.yml --event workflow_dispatch --limit 1 --json databaseId -q '.[0].databaseId')
     echo "Approve the prod deployment at https://github.com/$REPO/actions/runs/$run"
     gh run watch "$run" --repo $REPO --exit-status > /dev/null && echo "OK    deployed staging and prod" || { echo "FAIL  deploy: see the run"; return 1; }
-}
-
-# runtime_keys: each stage must hold exactly one runtime API key.
-runtime_app() { gh variable get SCW_RUNTIME_APPLICATION_ID --env "$1" --repo $REPO; }
-runtime_keys() {
-    local env
-    for env in staging prod; do
-        check "$env has one runtime API key" "$(scw iam api-key list bearer-id="$(runtime_app $env)" -o json | jq length)" 1
-    done
 }
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }

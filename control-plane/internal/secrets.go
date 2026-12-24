@@ -26,8 +26,8 @@ type ScwSecrets struct {
 	// Backoff is the wait before each retry.
 	Backoff []time.Duration
 
-	// keySettled stops the retries on 401 and 403. They are only for a key the
-	// deploy minted seconds ago, which IAM may not accept at once.
+	// keySettled stops the retries on 401 and 403. They are only for a key
+	// created moments ago, which IAM may not accept at once.
 	keySettled atomic.Bool
 }
 

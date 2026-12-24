@@ -21,7 +21,6 @@ permissions:
   packages: write
 
 env:
-  SCW_DEFAULT_PROJECT_ID: 03a2e06e-e7c1-45a6-9f05-775d813c2e28
   PROD_URL: https://riseriscvrunnerappqdvknz9s-ghfe.functions.fnc.fr-par.scw.cloud
   STAGING_URL: https://riseriscvrunnerappst73ndwr0w-ghfe.functions.fnc.fr-par.scw.cloud
 
@@ -156,14 +155,13 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:staging \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
-      # The containers get no secret from GitHub: deploy.sh mints the API key
-      # they read Secret Manager with, and deletes the keys of earlier deploys.
+      # SCW_SECRET_KEY is also the one secret the containers get: they read
+      # the others from Secret Manager with it.
       - name: Deploy to Scaleway
         working-directory: control-plane
-        run: ./bin/deploy.sh staging
+        run: npm ci && npx serverless deploy --stage=staging
         env:
           SCW_SECRET_KEY: ${{ secrets.RISCV_RUNNER_SCW_SECRET_KEY }}
-          SCW_RUNTIME_APPLICATION_ID: ${{ vars.SCW_RUNTIME_APPLICATION_ID }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
@@ -231,14 +229,13 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:prod \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
-      # The containers get no secret from GitHub: deploy.sh mints the API key
-      # they read Secret Manager with, and deletes the keys of earlier deploys.
+      # SCW_SECRET_KEY is also the one secret the containers get: they read
+      # the others from Secret Manager with it.
       - name: Deploy to Scaleway
         working-directory: control-plane
-        run: ./bin/deploy.sh main
+        run: npm ci && npx serverless@3 deploy --stage=main
         env:
           SCW_SECRET_KEY: ${{ secrets.RISCV_RUNNER_SCW_SECRET_KEY }}
-          SCW_RUNTIME_APPLICATION_ID: ${{ vars.SCW_RUNTIME_APPLICATION_ID }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}

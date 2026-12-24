@@ -116,7 +116,7 @@ On `workflow_job.in_progress`, the handler updates `status` to `running` and set
 |---|---|
 | `PROD` | `true` to use the `prod` schema and `*-prod` image tags, otherwise `staging` schema and `*-staging` tags |
 | `PROD_URL`, `STAGING_URL` | URL of the prod/staging ghfe; used by the staging proxy |
-| `SECRET_MANAGER_API_KEY` | Scaleway API key, minted by each deploy, that reads the secrets below from Secret Manager |
+| `SECRET_MANAGER_API_KEY` | Scaleway API key, set by the deploy, that reads the secrets below from Secret Manager |
 | `POSTGRES_URL_SECRET_ID` | PostgreSQL connection string |
 | `GHAPP_WEBHOOK_SECRET_SECRET_ID` | Shared HMAC secret used by both apps |
 | `GHAPP_ORG_PRIVATE_KEY_SECRET_ID`, `GHAPP_PERSONAL_PRIVATE_KEY_SECRET_ID` | RSA private keys for the two GitHub Apps (PEM) |
