@@ -97,7 +97,7 @@ RBAC is configured automatically by `scw.py control-plane create`. Two user iden
 - **`gh-app`**: used by the `scheduler` and `mcp` containers. `edit` access plus `nodes: list` for capacity checks. Stored in Scaleway Secret Manager.
 - **`gh-deploy`**: used by CI. `cluster-admin`. Stored as the `RISCV_RUNNER_{STAGING,PROD}_K8S_KUBECONFIG_GH_DEPLOY` GitHub secret, with a copy in Secret Manager.
 
-Changing either one is covered in [Secrets](secrets#kubernetes-credentials).
+Changing either one is covered in [Secrets](secrets#kubernetes).
 
 The device plugin has a ServiceAccount in `kube-system` with a ClusterRole granting `nodes: get, patch` (for labelling) and talks to the local kubelet via a Unix socket (no additional RBAC needed for device plugin registration).
 

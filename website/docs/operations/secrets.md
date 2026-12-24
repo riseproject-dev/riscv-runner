@@ -20,7 +20,7 @@ What follows from this:
 
 - **A new value reaches a service at its next deploy**, not before. Changing a secret is always: store the new value, deploy.
 - **Three secrets accept an old and a new value together**: the webhook secret, the trace secret and the jumpbox token. The binaries accept every enabled version of these, so the other side (GitHub, the jumpbox, operators) can switch without an outage. For every other secret the binaries read the newest enabled version, and the issuing system (GitHub, PostgreSQL, Kubernetes, Scaleway) is what accepts old and new together.
-- **A version left enabled is a value left valid.** After a change, old versions are deleted (`sm_prune`), and `sm_status` checks that every secret holds exactly one.
+- **A version left enabled is a value left valid.** Every change ends by deleting the old versions, so that each secret holds exactly one.
 - **A cold start needs Secret Manager.** If it is down, a container that starts (after a deploy, or `ghfe` scaling up from zero) fails until it is back. Running instances are not affected.
 - **The containers hold the key that deploys them.** It can read every secret of the project and change the containers. A key of their own, limited to reading Secret Manager, is not in place yet.
 - **Deploys are rolling.** Scaleway starts the new instance, sends it traffic once it answers `/health`, then stops the old one. `scheduler` and `mcp` briefly run two instances.
@@ -64,470 +64,868 @@ The CI application (and so every container) and the jumpbox application can read
 
 ## Changing a secret
 
-Do this when a secret leaks, or may have. It works for one secret or for all of them. The service stays up throughout, with two exceptions: restarting the jumpbox drops its tunnels for a few seconds, and changing the [jumpbox host key](#jumpbox-host-key) cuts off the MCP machines that are running.
+Do this when a secret leaks, or may have. Each section below covers one system and is complete on its own: run its blocks from top to bottom, one block at a time, and read what each prints before running the next. After a leak whose extent is unknown, do every section.
 
-Every change is the same five steps:
+Every section has the same shape:
 
-| Step | What happens | Old value | New value |
-|---|---|---|---|
-| 1. Prepare | Open a terminal, load the commands | works | does not exist |
-| 2. **New value** | Create the new credential in the system that issues it, store it in Secret Manager | works | exists, unused |
-| 3. Deploy | The services load the new value | works | works |
-| 4. **Revoke** | Move the other side to the new value, remove the old one from the issuing system, delete old Secret Manager versions | refused by the issuer | works |
-| 5. Deploy and check | The services forget the old value | refused everywhere | works |
+1. Create the new credential in the system that issues it. The old one keeps working.
+2. Store it in Secret Manager as a new version.
+3. Deploy, so the services load it.
+4. Remove the old credential from the system that issued it.
+5. Delete the old version from Secret Manager.
 
 Rules:
 
-- Use **one terminal** for all five steps. The commands keep their state in shell variables and in a private folder in `/dev/shm`.
-- Copy each block as a whole, paste it, and press Enter.
-- No command prints a secret. If one ever does, treat that secret as leaked too.
-- If a command prints an error, or a check prints `FAIL`, **stop**. Do not go on to the next step. [If a deploy fails](#if-a-deploy-fails) covers the deploy.
-- Do not leave a change half done. Between steps 2 and 4 the old and the new value are both valid.
+- If a command prints an error, **stop**. Do not run the next block.
+- Finish a section once it is started. In the middle of it, the old and the new credential are both valid.
+- After a leak, first stop the spread: cancel workflow runs that could print the secret again, delete the logs that show it, and fix on `main` whatever printed it. Assume the value was read.
 
-After a leak, first stop the spread: cancel workflow runs that could print the secret again, delete the copy you can reach (`gh api -X DELETE repos/riseproject-dev/riscv-runner/actions/runs/<run id>/logs` for a run's logs), and fix on `main` whatever printed it. Assume the value was read.
+### Before you start
 
-### 1. Prepare
+You need `scw`, `gh`, `jq`, `openssl`, `kubectl`, `curl` and `ssh`, a `scw` profile for the project, `gh` logged in as an owner of `riseproject-dev`, and SSH as root to both control planes and to the jumpbox. Use a machine nobody else is logged in to: a few commands pass a secret on their command line.
 
-You need `bash`, `scw`, `gh`, `jq`, `openssl`, `curl`, `kubectl`, `python3` and `ssh-keygen`, a `scw` profile for the project, `gh` logged in as an owner of `riseproject-dev`, and SSH as root to both control planes and to the jumpbox. Use a machine nobody else is logged in to: a few commands pass secrets on their command line.
-
-From a checkout of `main`:
+Use one `bash` terminal for a whole section. Files created from now on are readable by you only:
 
 ```bash
-bash
+umask 077
 ```
+
+Work in a folder that lives in memory. Every file name in the sections below is relative to it:
 
 ```bash
-source scripts/secrets.sh
+mkdir /dev/shm/secrets && cd /dev/shm/secrets
 ```
 
-It prints the private folder and the three machine addresses. Then decide which secrets you change. After a leak whose extent you do not know, change **all** of them.
-
-### 2. New value
-
-Run the **New value** block of each secret you change, from [the sections below](#webhook-secret).
-
-### 3. Deploy
+When everything is done, delete it:
 
 ```bash
-deploy
+cd ~ && rm -rf /dev/shm/secrets
 ```
 
-This runs the deploy workflow on `main`: build, staging, then prod. It waits for you: open the link it prints, click **Review deployments**, tick **prod**, then **Approve and deploy**. It must end with `OK    deployed staging and prod`.
+### Deploy
 
-### 4. Revoke
-
-Run the **Revoke** block of each secret you changed.
-
-### 5. Deploy and check
+Several steps say "Deploy". That means this command:
 
 ```bash
-deploy
+gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
 ```
 
-Then run the **Check** block of each secret you changed, and this one:
+Then open [the workflow's runs](https://github.com/riseproject-dev/riscv-runner/actions/workflows/deploy-control-plane.yml) and open the new run. Wait for the staging job to turn green, click **Review deployments**, tick **prod**, click **Approve and deploy**, and wait for the whole run to turn green. Do not go on before it is green. If it turns red, see [If a deploy fails](#if-a-deploy-fails).
 
-```bash
-sm_status
-```
+## PostgreSQL
 
-Every line must print `OK`. `sm_status` fails for a secret that still holds an old version: run `sm_prune <name>` for it. Then delete the private folder and close the terminal:
+A PostgreSQL user has one password, so the change creates a new user (`app-<UTC date>`) next to the old one, then deletes the old one. The users own nothing: their rights come from the `app_owner` role, which owns every table. Only one change per day is possible, because the name is taken after that.
 
-```bash
-rm -rf "$T"
-```
+The database only accepts connections from the private network, so `psql` runs on the prod control plane.
+
+1. Choose the name of the new user. It prints the name:
+
+   ```bash
+   NEW_USER=app-$(date -u +%Y%m%d); echo $NEW_USER
+   ```
+
+2. Find the prod control plane. It prints an IP address:
+
+   ```bash
+   CP=$(scw instance server list zone=fr-par-2 name=riscv-runner-control-plane-0 -o json | jq -r '.[0].public_ip.address'); echo $CP
+   ```
+
+3. Save the current URL, and read the name of the old user from it. It prints the name:
+
+   ```bash
+   scw secret version access 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=latest_enabled raw=true region=fr-par > pg-url.old
+   ```
+
+   ```bash
+   OLD_USER=$(sed -E 's|.*//([^:]+):.*|\1|' pg-url.old); echo $OLD_USER
+   ```
+
+4. Generate the new password:
+
+   ```bash
+   echo "$(openssl rand -hex 24)-Aa1" > pg.password
+   ```
+
+5. Create the new user and give it access to the database:
+
+   ```bash
+   scw rdb user create instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=$NEW_USER password="$(cat pg.password)" is-admin=false
+   ```
+
+   ```bash
+   scw rdb privilege set instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 database-name=rdb user-name=$NEW_USER permission=all
+   ```
+
+6. Give the admin user `riscv-runner-admin` a fresh password. That password is used once and stored nowhere:
+
+   ```bash
+   echo "$(openssl rand -hex 24)-Aa1" > admin.password
+   ```
+
+   ```bash
+   scw rdb user update instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=riscv-runner-admin password="$(cat admin.password)"
+   ```
+
+   ```bash
+   scw rdb instance wait 218abfc6-35d1-4f57-a3f4-77b90562ba43
+   ```
+
+7. Print the admin password and copy it:
+
+   ```bash
+   cat admin.password
+   ```
+
+8. Open a database session as the admin. Paste the password when asked:
+
+   ```bash
+   ssh -t root@$CP psql -h 172.16.16.38 -U riscv-runner-admin rdb
+   ```
+
+9. At the `rdb=>` prompt, make the new user a member of `app_owner`. Replace the name with the one step 1 printed. It must answer `GRANT ROLE`:
+
+   ```sql
+   GRANT app_owner TO "app-20270131";
+   ```
+
+   Then leave the session:
+
+   ```sql
+   \q
+   ```
+
+10. Write the new URL: the old one with the new user and password:
+
+    ```bash
+    sed -E "s|//[^@]+@|//$NEW_USER:$(cat pg.password)@|" pg-url.old > pg-url.new
+    ```
+
+11. Check that the new URL works. It must print a number, not an error:
+
+    ```bash
+    ssh root@$CP 'psql "$(cat)" -c "SELECT count(*) FROM prod.jobs"' < pg-url.new
+    ```
+
+12. Store the new URL:
+
+    ```bash
+    scw secret version create 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a data=@pg-url.new region=fr-par
+    ```
+
+13. [Deploy](#deploy). The services now connect as the new user:
+
+    ```bash
+    gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+    ```
+
+14. Delete the old user:
+
+    ```bash
+    scw rdb user delete instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=$OLD_USER
+    ```
+
+15. Check that the old URL is refused. It must print an authentication error:
+
+    ```bash
+    ssh root@$CP 'psql "$(cat)" -c "SELECT 1"' < pg-url.old
+    ```
+
+16. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+    ```bash
+    scw secret version list 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a region=fr-par
+    ```
+
+    ```bash
+    scw secret version delete 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=<number> region=fr-par
+    ```
+
+## Kubernetes
+
+Each cluster issues two credentials: the `gh-app` kubeconfig (read by `scheduler` and `mcp`) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`). Kubernetes cannot revoke a client certificate, so the change issues certificates for new user names (`gh-app-<time>`, `gh-deploy-<time>`), gives them the rights, then takes the rights away from the old names.
+
+Do the whole section for one cluster, then again for the other.
+
+1. Choose the cluster. For staging:
+
+   ```bash
+   CP_NAME=riscv-runner-control-plane-staging-0 APP_SECRET=2aad52ac-1e47-43c5-b18d-72bf700e37d5 DEPLOY_SECRET=a8b0d918-39fa-4c1a-827c-2849ac4d43e1 GH_SECRET=RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY
+   ```
+
+   For prod:
+
+   ```bash
+   CP_NAME=riscv-runner-control-plane-0 APP_SECRET=04c93d80-9ae9-4269-a089-f471dc88e5a5 DEPLOY_SECRET=a37829b7-3482-4615-86a2-745c8d740aab GH_SECRET=RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY
+   ```
+
+2. Find its control plane. It prints an IP address:
+
+   ```bash
+   CP=$(scw instance server list zone=fr-par-2 name=$CP_NAME -o json | jq -r '.[0].public_ip.address'); echo $CP
+   ```
+
+3. Choose the suffix of the new user names. It prints the suffix:
+
+   ```bash
+   STAMP=$(date -u +%Y%m%d%H%M); echo $STAMP
+   ```
+
+4. Define `$K`: `kubectl` run as the cluster administrator, on the control plane:
+
+   ```bash
+   K="ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf"
+   ```
+
+5. Save the current kubeconfigs, to check at the end that they are refused:
+
+   ```bash
+   scw secret version access $APP_SECRET revision=latest_enabled raw=true region=fr-par > gh-app.old
+   ```
+
+   ```bash
+   scw secret version access $DEPLOY_SECRET revision=latest_enabled raw=true region=fr-par > gh-deploy.old
+   ```
+
+6. Issue the new kubeconfigs:
+
+   ```bash
+   ssh root@$CP kubeadm kubeconfig user --client-name=gh-app-$STAMP > gh-app.new
+   ```
+
+   ```bash
+   ssh root@$CP kubeadm kubeconfig user --client-name=gh-deploy-$STAMP > gh-deploy.new
+   ```
+
+7. Point them at the public address of the control plane:
+
+   ```bash
+   sed -i -E "s|server: .*|server: https://$CP:6443|" gh-app.new gh-deploy.new
+   ```
+
+8. Give the new users their rights. The old users keep theirs for now:
+
+   ```bash
+   $K set subject clusterrolebinding gh-app-edit-binding --user=gh-app-$STAMP
+   ```
+
+   ```bash
+   $K set subject clusterrolebinding gh-app-node-reader-binding --user=gh-app-$STAMP
+   ```
+
+   ```bash
+   $K set subject clusterrolebinding gh-deploy-cluster-admin-binding --user=gh-deploy-$STAMP
+   ```
+
+9. Check the new kubeconfigs. Each of these must print `yes`:
+
+   ```bash
+   kubectl --kubeconfig gh-app.new auth can-i create pods
+   ```
+
+   ```bash
+   kubectl --kubeconfig gh-app.new auth can-i list nodes
+   ```
+
+   ```bash
+   kubectl --kubeconfig gh-deploy.new auth can-i '*' '*'
+   ```
+
+10. Store them. The `gh-deploy` one also goes to GitHub:
+
+    ```bash
+    scw secret version create $APP_SECRET data=@gh-app.new region=fr-par
+    ```
+
+    ```bash
+    scw secret version create $DEPLOY_SECRET data=@gh-deploy.new region=fr-par
+    ```
+
+    ```bash
+    gh secret set $GH_SECRET --org riseproject-dev --visibility selected --repos riscv-runner < gh-deploy.new
+    ```
+
+11. [Deploy](#deploy). `scheduler` and `mcp` now use the new `gh-app` kubeconfig:
+
+    ```bash
+    gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+    ```
+
+12. Take the rights away from the old users: each binding is replaced by one that names the new user only:
+
+    ```bash
+    $K create clusterrolebinding gh-app-edit-binding --clusterrole=edit --user=gh-app-$STAMP --dry-run=client -o yaml | $K replace -f -
+    ```
+
+    ```bash
+    $K create clusterrolebinding gh-app-node-reader-binding --clusterrole=gh-app-node-reader --user=gh-app-$STAMP --dry-run=client -o yaml | $K replace -f -
+    ```
+
+    ```bash
+    $K create clusterrolebinding gh-deploy-cluster-admin-binding --clusterrole=cluster-admin --user=gh-deploy-$STAMP --dry-run=client -o yaml | $K replace -f -
+    ```
+
+13. Put the new names in `/etc/kubernetes/clusterroles.yml` too, so that applying that file again does not bring the old users back. The second command must print three lines:
+
+    ```bash
+    ssh root@$CP "sed -i -E 's/name: gh-(app|deploy)(-[0-9]+)?\$/name: gh-\1-$STAMP/' /etc/kubernetes/clusterroles.yml"
+    ```
+
+    ```bash
+    ssh root@$CP grep -n "name: gh-.*-$STAMP" /etc/kubernetes/clusterroles.yml
+    ```
+
+14. Check that the old kubeconfigs have no rights left. Each of these must print `no`:
+
+    ```bash
+    kubectl --kubeconfig gh-app.old auth can-i create pods
+    ```
+
+    ```bash
+    kubectl --kubeconfig gh-deploy.old auth can-i '*' '*'
+    ```
+
+15. Delete the old versions from Secret Manager. For each of the two secrets, list the versions, then delete every revision except the highest one:
+
+    ```bash
+    scw secret version list $APP_SECRET region=fr-par
+    ```
+
+    ```bash
+    scw secret version delete $APP_SECRET revision=<number> region=fr-par
+    ```
+
+    ```bash
+    scw secret version list $DEPLOY_SECRET region=fr-par
+    ```
+
+    ```bash
+    scw secret version delete $DEPLOY_SECRET revision=<number> region=fr-par
+    ```
+
+16. Remove the files before doing the other cluster:
+
+    ```bash
+    rm gh-app.old gh-app.new gh-deploy.old gh-deploy.new
+    ```
+
+The old certificates stay valid until they expire (one year after they were issued) but carry no rights. Never put an old user name back in a binding.
+
+## GitHub Apps
+
+There are two Apps: [the org App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners) and [the personal App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal). They share one webhook secret and each has its own private key.
 
 ### Webhook secret
 
-GitHub signs every webhook with it. A GitHub App holds one secret, so `ghfe` accepts the old and the new one while GitHub is switched.
+GitHub signs every webhook with it. An App holds one webhook secret at a time, so `ghfe` accepts the old and the new one while GitHub is switched.
 
-**New value**
-
-```bash
-sm_get webhook "$T/old/webhook"
-openssl rand -hex 32 | tr -d '\n' > "$T/new/webhook"
-sm_add webhook "$T/new/webhook"
-```
-
-**Revoke.** First check that `ghfe` accepts both values:
-
-```bash
-for v in old new; do
-  accepted "staging webhook ($v)" "$(hook_code $GHFE_staging "$T/$v/webhook")"
-  accepted "prod webhook ($v)" "$(hook_code $GHFE_prod "$T/$v/webhook")"
-done
-```
-
-If all four print `OK`, give the new secret to both GitHub Apps, then delete the old version:
-
-```bash
-sm_get org-key "$T/org-key" && sm_get personal-key "$T/personal-key"
-check "org App signs with the new secret" "$(hook_set "$T/org-key" $ORG_APP_ID "$T/new/webhook")" 200
-check "personal App signs with the new secret" "$(hook_set "$T/personal-key" $PERSONAL_APP_ID "$T/new/webhook")" 200
-sm_prune webhook
-```
-
-**Check.** The old secret is refused, and GitHub's last deliveries got a `200`:
-
-```bash
-for env in staging prod; do
-  g=GHFE_$env
-  refused "$env webhook (old)" "$(hook_code ${!g} "$T/old/webhook")"
-  accepted "$env webhook (new)" "$(hook_code ${!g} "$T/new/webhook")"
-done
-hook_deliveries "$T/org-key" $ORG_APP_ID
-```
-
-A delivery with another status after the switch was lost: open the App settings, **Advanced**, and click **Redeliver** on it (possible for 3 days).
-
-### Trace secret
-
-Bearer token of `/trace/*`. Operators read it from Secret Manager when they need it, so there is no other side to switch.
-
-**New value**
-
-```bash
-sm_get trace "$T/old/trace"
-openssl rand -hex 32 | tr -d '\n' > "$T/new/trace"
-sm_add trace "$T/new/trace"
-```
-
-**Revoke**
-
-```bash
-sm_prune trace
-```
-
-**Check**
-
-```bash
-for env in staging prod; do
-  g=GHFE_$env
-  refused "$env trace (old)" "$(trace_code ${!g} "$T/old/trace")"
-  accepted "$env trace (new)" "$(trace_code ${!g} "$T/new/trace")"
-done
-```
-
-### GitHub App private keys
-
-GitHub issues them and accepts every key listed on an App, so the old and the new key both work until the old one is deleted. GitHub has no API for this: both steps happen in the browser.
-
-**New value**
-
-1. Open [the org App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners). Scroll to **Private keys**, click **Generate a private key**. Your browser downloads a `.pem` file.
-2. Open [the personal App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal) and do the same.
-3. Move both files into the private folder and check them. On WSL, set `DL=/mnt/c/Users/<your Windows user>/Downloads` instead of `~/Downloads`:
+1. Generate the new secret:
 
    ```bash
-   DL=~/Downloads
-   sm_get org-key "$T/old/org-key" && sm_get personal-key "$T/old/personal-key"
-   mv "$(ls -t "$DL"/rise-risc-v-runners.20*.private-key.pem | head -1)" "$T/new/org-key"
-   mv "$(ls -t "$DL"/rise-risc-v-runners-personal.20*.private-key.pem | head -1)" "$T/new/personal-key"
-   check "new org App key works" "$(app_code "$T/new/org-key" $ORG_APP_ID)" 200
-   check "new personal App key works" "$(app_code "$T/new/personal-key" $PERSONAL_APP_ID)" 200
+   openssl rand -hex 32 | tr -d '\n' > webhook.new
    ```
 
-4. If both checks print `OK`, store them:
+2. Store it:
 
    ```bash
-   sm_add org-key "$T/new/org-key"
-   sm_add personal-key "$T/new/personal-key"
+   scw secret version create f1999934-97fe-4545-9564-e4cda3149627 data=@webhook.new region=fr-par
    ```
 
-**Revoke.** Print the fingerprint of each old key:
+3. [Deploy](#deploy). `ghfe` now accepts both secrets:
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+4. Copy the new secret to the clipboard. On macOS use `pbcopy` instead of `clip.exe`, on Linux `xclip -selection clipboard`:
+
+   ```bash
+   clip.exe < webhook.new
+   ```
+
+5. Open [the org App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners). Under **Webhook**, paste into **Webhook secret**, then click **Save changes** at the bottom of the page.
+6. Do the same in [the personal App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal). Then copy something else, so the secret leaves the clipboard.
+7. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list f1999934-97fe-4545-9564-e4cda3149627 region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete f1999934-97fe-4545-9564-e4cda3149627 revision=<number> region=fr-par
+   ```
+
+8. [Deploy](#deploy). `ghfe` forgets the old secret:
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+9. In each App's settings, open **Advanced**. Under **Recent deliveries**, the deliveries made after step 6 must have a green tick. One that failed was lost: click **Redeliver** on it (possible for 3 days).
+
+### Private keys
+
+GitHub accepts every key listed on an App, so the old and the new key both work until the old one is deleted. GitHub has no API for keys: they are created and deleted in the browser.
+
+1. Open [the org App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners). Under **Private keys**, click **Generate a private key**. The browser downloads a `.pem` file.
+2. Do the same in [the personal App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal).
+3. Move both files here. On WSL, the downloads folder is `/mnt/c/Users/<your Windows user>/Downloads`:
+
+   ```bash
+   mv ~/Downloads/rise-risc-v-runners.20*.private-key.pem org-key.new
+   ```
+
+   ```bash
+   mv ~/Downloads/rise-risc-v-runners-personal.20*.private-key.pem personal-key.new
+   ```
+
+4. Check both files. Each of these must print `RSA key ok`:
+
+   ```bash
+   openssl rsa -in org-key.new -check -noout
+   ```
+
+   ```bash
+   openssl rsa -in personal-key.new -check -noout
+   ```
+
+5. Store them:
+
+   ```bash
+   scw secret version create a535d471-0ffd-4c6b-9543-838d9f199496 data=@org-key.new region=fr-par
+   ```
+
+   ```bash
+   scw secret version create 8d918f43-78e0-4aca-a1dd-2b566257bd5e data=@personal-key.new region=fr-par
+   ```
+
+6. [Deploy](#deploy). The services now sign with the new keys:
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+7. Print the fingerprint of the new org key:
+
+   ```bash
+   openssl rsa -in org-key.new -pubout -outform DER | openssl sha256 -binary | openssl base64
+   ```
+
+   In [the org App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners), under **Private keys**, keep the key whose fingerprint is `SHA256:` followed by that value. Click **Delete** on every other key.
+
+8. Print the fingerprint of the new personal key:
+
+   ```bash
+   openssl rsa -in personal-key.new -pubout -outform DER | openssl sha256 -binary | openssl base64
+   ```
+
+   In [the personal App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal), keep the key with that fingerprint and delete every other key.
+
+9. Delete the old versions from Secret Manager. For each of the two secrets, list the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list a535d471-0ffd-4c6b-9543-838d9f199496 region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete a535d471-0ffd-4c6b-9543-838d9f199496 revision=<number> region=fr-par
+   ```
+
+   ```bash
+   scw secret version list 8d918f43-78e0-4aca-a1dd-2b566257bd5e region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete 8d918f43-78e0-4aca-a1dd-2b566257bd5e revision=<number> region=fr-par
+   ```
+
+Installation tokens the services obtained with an old key stay valid for up to one hour.
+
+## Trace secret
+
+Bearer token of the `/trace/*` endpoints of `ghfe`. Operators read it from Secret Manager each time they need it, so nothing else has to be switched.
+
+1. Generate the new secret:
+
+   ```bash
+   openssl rand -hex 32 | tr -d '\n' > trace.new
+   ```
+
+2. Store it:
+
+   ```bash
+   scw secret version create 892d2e8c-8e73-4d55-abdd-df4f87198c01 data=@trace.new region=fr-par
+   ```
+
+3. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list 892d2e8c-8e73-4d55-abdd-df4f87198c01 region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete 892d2e8c-8e73-4d55-abdd-df4f87198c01 revision=<number> region=fr-par
+   ```
+
+4. [Deploy](#deploy). `ghfe` accepts the new secret and forgets the old one:
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+5. Check the new secret on prod. It must print anything but `401`:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $(cat trace.new)" https://riseriscvrunnerappqdvknz9s-ghfe.functions.fnc.fr-par.scw.cloud/trace/entity/1
+   ```
+
+## Jumpbox
+
+The jumpbox VM holds three credentials: the tokens it presents to `mcp`, its SSH host key, and the Scaleway API key it reads the first two with. It reads them when its service starts, so each change ends with a restart. A restart drops the tunnels, and MCP pods reconnect within seconds.
+
+Every part below needs the address of the jumpbox. It prints an IP address:
 
 ```bash
-echo "org-key: $(app_fingerprint "$T/old/org-key")"
-echo "personal-key: $(app_fingerprint "$T/old/personal-key")"
+JUMPBOX=$(scw instance server list zone=fr-par-2 name=riscv-runner-jumpbox -o json | jq -r '.[0].public_ip.address'); echo $JUMPBOX
 ```
 
-In [the org App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners), under **Private keys**, click **Delete** next to the key with the `org-key` fingerprint. Do the same in [the personal App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal) with the `personal-key` fingerprint. Then:
+### Tokens
 
-```bash
-sm_prune org-key
-sm_prune personal-key
-```
+The jumpbox presents its stage's token to `mcp`, which accepts the old and the new one until the jumpbox has restarted. Do steps 1 to 3 without a pause: a jumpbox that restarts on its own between steps 2 and 3 would present a token `mcp` does not know yet.
 
-**Check**
+1. Generate the new tokens:
 
-```bash
-check "old org App key refused" "$(app_code "$T/old/org-key" $ORG_APP_ID)" 401
-check "old personal App key refused" "$(app_code "$T/old/personal-key" $PERSONAL_APP_ID)" 401
-check "new org App key works" "$(app_code "$T/new/org-key" $ORG_APP_ID)" 200
-check "new personal App key works" "$(app_code "$T/new/personal-key" $PERSONAL_APP_ID)" 200
-```
+   ```bash
+   echo -n "riscv_runner_jb_$(openssl rand -hex 32)" > jb-token-staging.new
+   ```
 
-Installation tokens the services obtained with the old key stay valid for up to one hour.
+   ```bash
+   echo -n "riscv_runner_jb_$(openssl rand -hex 32)" > jb-token-prod.new
+   ```
 
-### PostgreSQL
+2. Store them:
 
-A PostgreSQL user has one password, so each change creates a new user (`app-<UTC date>`) next to the old one, then deletes the old one. The users own nothing: their rights come from the `app_owner` role, which owns every table (see [One-time setup](#one-time-setup)). Only one change per day is possible: the name is taken after that.
+   ```bash
+   scw secret version create f9996b47-e44c-44a5-a5b4-0a502bbb5d69 data=@jb-token-staging.new region=fr-par
+   ```
 
-**New value**
+   ```bash
+   scw secret version create 219fd116-ffce-45e3-8f07-717b7bd3d536 data=@jb-token-prod.new region=fr-par
+   ```
 
-```bash
-sm_get pg-url "$T/old/pg-url"
-pg_url_pw "$T/old/pg-url" > "$T/old/pg.pw"
-OLD_PG_USER=$(pg_url_user "$T/old/pg-url"); echo "old database user: $OLD_PG_USER"
-NEW_PG_USER=app-$TODAY
-new_pw > "$T/new/pg.pw"
-scw rdb user create instance-id=$DB_ID name=$NEW_PG_USER password="$(cat "$T/new/pg.pw")" is-admin=false >/dev/null && echo "created $NEW_PG_USER"
-scw rdb privilege set instance-id=$DB_ID database-name=rdb user-name=$NEW_PG_USER permission=all >/dev/null
-pg_admin_login
-pg_as riscv-runner-admin "$T/admin.pw" <<< "GRANT app_owner TO \"$NEW_PG_USER\";"
-check "$NEW_PG_USER can use every table" "$(pg_as $NEW_PG_USER "$T/new/pg.pw" <<'EOF'
-SELECT count(*) > 0 AND bool_and(has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE'))
-FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname IN ('prod', 'staging', 'mcp-prod', 'mcp-staging') AND c.relkind = 'r';
-EOF
-)" t
-```
+3. [Deploy](#deploy). `mcp` now accepts both tokens:
 
-If the check prints `OK`, store the new URL:
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
 
-```bash
-pg_url_with "$T/old/pg-url" $NEW_PG_USER "$T/new/pg.pw" > "$T/new/pg-url"
-sm_add pg-url "$T/new/pg-url"
-```
+4. Restart the jumpbox, so it presents the new tokens. The second command must print `active`:
 
-**Revoke.** Close the old user's connections, delete it, then delete the old version:
+   ```bash
+   ssh root@$JUMPBOX systemctl restart jumpbox
+   ```
 
-```bash
-pg_as "$OLD_PG_USER" "$T/old/pg.pw" <<< 'SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = current_user AND pid <> pg_backend_pid();'
-scw rdb user delete instance-id=$DB_ID name="$OLD_PG_USER" >/dev/null && echo "deleted $OLD_PG_USER"
-sm_prune pg-url
-```
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active jumpbox
+   ```
 
-**Check**
+5. Delete the old versions from Secret Manager. For each of the two secrets, list the versions, then delete every revision except the highest one:
 
-```bash
-check "old database user refused" "$(pg_as "$OLD_PG_USER" "$T/old/pg.pw" <<< 'SELECT 1;' 2>/dev/null)" ""
-check "new database user works" "$(pg_as $NEW_PG_USER "$T/new/pg.pw" <<< 'SELECT 1;')" 1
-```
+   ```bash
+   scw secret version list f9996b47-e44c-44a5-a5b4-0a502bbb5d69 region=fr-par
+   ```
 
-### Kubernetes credentials
+   ```bash
+   scw secret version delete f9996b47-e44c-44a5-a5b4-0a502bbb5d69 revision=<number> region=fr-par
+   ```
 
-The `gh-app` kubeconfig (read by `scheduler` and `mcp`) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`) of both clusters. Kubernetes cannot revoke a client certificate, so each change issues certificates for new user names (`gh-app-<STAMP>`, `gh-deploy-<STAMP>`), adds them to the RBAC bindings next to the old ones, then removes the old ones from the bindings.
+   ```bash
+   scw secret version list 219fd116-ffce-45e3-8f07-717b7bd3d536 region=fr-par
+   ```
 
-**New value**
+   ```bash
+   scw secret version delete 219fd116-ffce-45e3-8f07-717b7bd3d536 revision=<number> region=fr-par
+   ```
 
-```bash
-for env in staging prod; do
-  cp=CP_$env; cp=${!cp}
-  for role in gh-app gh-deploy; do
-    sm_get kube-$env-$role "$T/old/kube-$env-$role"
-    f="$T/new/kube-$env-$role"
-    ssh root@$cp "kubeadm kubeconfig user --client-name=$role-$STAMP" 2>/dev/null > "$f"
-    kubectl --kubeconfig "$f" config set-cluster "$(kubectl --kubeconfig "$f" config view -o jsonpath='{.clusters[0].name}')" --server="https://$cp:6443" >/dev/null
-  done
-  for b in $KUBE_BINDINGS; do
-    ssh root@$cp "kubectl --kubeconfig /etc/kubernetes/admin.conf patch clusterrolebinding ${b%%:*} --type=json -p '[{\"op\":\"add\",\"path\":\"/subjects/-\",\"value\":{\"apiGroup\":\"rbac.authorization.k8s.io\",\"kind\":\"User\",\"name\":\"${b#*:}-$STAMP\"}}]'" >/dev/null && echo "$env: added ${b#*:}-$STAMP to ${b%%:*}"
-  done
-  check "$env new gh-app can create pods" "$(can_i "$T/new/kube-$env-gh-app" create pods)" yes
-  check "$env new gh-app can list nodes" "$(can_i "$T/new/kube-$env-gh-app" list nodes)" yes
-  check "$env new gh-deploy is cluster-admin" "$(can_i "$T/new/kube-$env-gh-deploy" '*' '*')" yes
-done
-```
+6. [Deploy](#deploy). `mcp` forgets the old tokens:
 
-If all six checks print `OK`, store them. The `gh-deploy` ones also go to GitHub:
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
 
-```bash
-for env in staging prod; do
-  sm_add kube-$env-gh-app "$T/new/kube-$env-gh-app"
-  sm_add kube-$env-gh-deploy "$T/new/kube-$env-gh-deploy"
-  gh_put RISCV_RUNNER_${env^^}_K8S_KUBECONFIG_GH_DEPLOY "$T/new/kube-$env-gh-deploy"
-done
-```
+7. Check the new tokens. Each of these must print anything but `401`:
 
-**Revoke.** Each binding keeps only the new user, and `/etc/kubernetes/clusterroles.yml` is updated so reapplying it does not bring the old users back. The `grep` prints `3` for each cluster:
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(cat jb-token-staging.new)" -H 'Content-Type: application/json' --data '{"fingerprints":["SHA256:check"]}' https://riseriscvrunnerappst73ndwr0w-mcp.functions.fnc.fr-par.scw.cloud/jb/v1/lookup
+   ```
 
-```bash
-for env in staging prod; do
-  cp=CP_$env; cp=${!cp}
-  for b in $KUBE_BINDINGS; do
-    ssh root@$cp "kubectl --kubeconfig /etc/kubernetes/admin.conf patch clusterrolebinding ${b%%:*} --type=merge -p '{\"subjects\":[{\"apiGroup\":\"rbac.authorization.k8s.io\",\"kind\":\"User\",\"name\":\"${b#*:}-$STAMP\"}]}'" >/dev/null && echo "$env: only ${b#*:}-$STAMP left in ${b%%:*}"
-  done
-  ssh root@$cp "sed -i -E 's/^( *name: )gh-(app|deploy)(-[0-9]{12})?\$/\1gh-\2-$STAMP/' /etc/kubernetes/clusterroles.yml && grep -cE 'name: gh-(app|deploy)-$STAMP\$' /etc/kubernetes/clusterroles.yml"
-  sm_prune kube-$env-gh-app
-  sm_prune kube-$env-gh-deploy
-done
-```
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(cat jb-token-prod.new)" -H 'Content-Type: application/json' --data '{"fingerprints":["SHA256:check"]}' https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/jb/v1/lookup
+   ```
 
-**Check**
+### Host key
 
-```bash
-for env in staging prod; do
-  check "$env old gh-app cannot create pods" "$(can_i "$T/old/kube-$env-gh-app" create pods)" no
-  check "$env old gh-deploy is not cluster-admin" "$(can_i "$T/old/kube-$env-gh-deploy" '*' '*')" no
-  check "$env new gh-app can create pods" "$(can_i "$T/new/kube-$env-gh-app" create pods)" yes
-  check "$env new gh-deploy is cluster-admin" "$(can_i "$T/new/kube-$env-gh-deploy" '*' '*')" yes
-done
-```
+MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `MCP_JB_HOST_KEYS` variable. Pods created after step 4 trust the old and the new key. **Machines allocated before step 4 lose their tunnel for good** when the jumpbox restarts with the new key: their users must allocate new ones. If the key did not leak, wait for those machines to end before step 5.
 
-The old certificates stay valid until they expire (one year after they were issued) but carry no rights. Never reuse an old user name in a binding.
+1. Generate the new key. It creates `host-key.new` and `host-key.new.pub`:
 
-### Jumpbox tokens
+   ```bash
+   ssh-keygen -q -t rsa -b 4096 -m PEM -N '' -C '' -f host-key.new
+   ```
 
-The jumpbox presents its stage's token to `mcp`, which accepts the old and the new one until the jumpbox has restarted. Run step 3 right after this block: a jumpbox that restarts on its own before the deploy would present a token `mcp` does not accept yet.
+2. Store the private half:
 
-**New value**
+   ```bash
+   scw secret version create 16c1de7a-eaa6-4384-a27d-e320a8e69890 data=@host-key.new region=fr-par
+   ```
 
-```bash
-for env in staging prod; do
-  sm_get jb-token-$env "$T/old/jb-token-$env"
-  printf 'riscv_runner_jb_%s' "$(openssl rand -hex 32)" > "$T/new/jb-token-$env"
-  sm_add jb-token-$env "$T/new/jb-token-$env"
-done
-```
+3. Add the public half to `MCP_JB_HOST_KEYS`, next to the old one, on both stages:
 
-**Revoke.** Restart the jumpbox so it loads the new tokens. Its tunnels drop, and MCP pods reconnect within seconds. The first command must print `active`:
+   ```bash
+   gh variable get MCP_JB_HOST_KEYS --env staging --repo riseproject-dev/riscv-runner > host-keys-staging.old
+   ```
 
-```bash
-ssh root@$JUMPBOX 'systemctl restart jumpbox && sleep 10 && systemctl is-active jumpbox'
-for env in staging prod; do sm_prune jb-token-$env; done
-```
+   ```bash
+   cat host-keys-staging.old host-key.new.pub | gh variable set MCP_JB_HOST_KEYS --env staging --repo riseproject-dev/riscv-runner
+   ```
 
-**Check**
+   ```bash
+   gh variable get MCP_JB_HOST_KEYS --env prod --repo riseproject-dev/riscv-runner > host-keys-prod.old
+   ```
 
-```bash
-for env in staging prod; do
-  m=MCP_$env
-  refused "$env jumpbox token (old)" "$(lookup_code ${!m} "$T/old/jb-token-$env")"
-  accepted "$env jumpbox token (new)" "$(lookup_code ${!m} "$T/new/jb-token-$env")"
-done
-```
+   ```bash
+   cat host-keys-prod.old host-key.new.pub | gh variable set MCP_JB_HOST_KEYS --env prod --repo riseproject-dev/riscv-runner
+   ```
 
-### Scaleway API keys
+4. [Deploy](#deploy), right away: a jumpbox that restarts on its own before this deploy would serve a key no pod trusts yet.
 
-**The CI key** (`RISCV_RUNNER_SCW_SECRET_KEY`) deploys the containers, and the containers read Secret Manager with it. Scaleway accepts several keys per application, so the old one works until it is deleted.
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
 
-**New value**
+5. Restart the jumpbox, so it serves the new key. The second command must print `active`:
 
-```bash
-OLD_CI_KEYS=$(scw iam api-key list bearer-id=$CI_APP -o json | jq -r '[.[].access_key] | join(" ")'); echo "old CI keys: $OLD_CI_KEYS"
-scw iam api-key create application-id=$CI_APP default-project-id=$PROJECT description=riscv-runner-ci-$STAMP -o json | jq -j .secret_key > "$T/new/ci-scw"
-sm_add ci-scw "$T/new/ci-scw"
-gh_put RISCV_RUNNER_SCW_SECRET_KEY "$T/new/ci-scw"
-```
+   ```bash
+   ssh root@$JUMPBOX systemctl restart jumpbox
+   ```
 
-**Revoke.** Only after the deploy of step 3 succeeded: it ran with the new key and gave it to the containers. A container that still holds a deleted key cannot restart.
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active jumpbox
+   ```
 
-```bash
-for k in $OLD_CI_KEYS; do scw iam api-key delete $k && echo "deleted $k"; done
-sm_prune ci-scw
-```
+6. Check the key it serves. The three commands must print the same `SHA256:` fingerprint:
 
-**Check**
+   ```bash
+   ssh-keygen -lf host-key.new.pub
+   ```
 
-```bash
-for k in $OLD_CI_KEYS; do check "CI key $k gone" "$(scw iam api-key get $k >/dev/null 2>&1 && echo exists)" ""; done
-```
+   ```bash
+   ssh-keyscan -t rsa -p 2222 $JUMPBOX 2>/dev/null | ssh-keygen -lf -
+   ```
 
-**The jumpbox key** lets the jumpbox VM read its secrets. It lives in the VM's user-data.
+   ```bash
+   ssh-keyscan -t rsa -p 2022 $JUMPBOX 2>/dev/null | ssh-keygen -lf -
+   ```
 
-**New value**
+7. Trust the new key only, on both stages:
 
-```bash
-OLD_JB_KEYS=$(scw iam api-key list bearer-id=$JB_APP -o json | jq -r '[.[].access_key] | join(" ")'); echo "old jumpbox keys: $OLD_JB_KEYS"
-scw iam api-key create application-id=$JB_APP default-project-id=$PROJECT description=riscv-runner-jumpbox-$STAMP -o json | jq -j .secret_key > "$T/new/jb-scw"
-scw instance user-data set server-id=$JUMPBOX_ID key=scw-secret-key content=@"$T/new/jb-scw" zone=fr-par-2 >/dev/null && echo "jumpbox key: set"
-```
+   ```bash
+   gh variable set MCP_JB_HOST_KEYS --env staging --repo riseproject-dev/riscv-runner < host-key.new.pub
+   ```
 
-**Revoke.** Restart the jumpbox so it reads its secrets with the new key, then delete the old ones. The first command must print `active`:
+   ```bash
+   gh variable set MCP_JB_HOST_KEYS --env prod --repo riseproject-dev/riscv-runner < host-key.new.pub
+   ```
 
-```bash
-ssh root@$JUMPBOX 'systemctl restart jumpbox && sleep 10 && systemctl is-active jumpbox'
-for k in $OLD_JB_KEYS; do scw iam api-key delete $k && echo "deleted $k"; done
-```
+8. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
 
-**Check**
+   ```bash
+   scw secret version list 16c1de7a-eaa6-4384-a27d-e320a8e69890 region=fr-par
+   ```
 
-```bash
-for k in $OLD_JB_KEYS; do check "jumpbox key $k gone" "$(scw iam api-key get $k >/dev/null 2>&1 && echo exists)" ""; done
-check "jumpbox running" "$(ssh root@$JUMPBOX systemctl is-active jumpbox)" active
-```
+   ```bash
+   scw secret version delete 16c1de7a-eaa6-4384-a27d-e320a8e69890 revision=<number> region=fr-par
+   ```
 
-### Jumpbox host key
+9. [Deploy](#deploy). New pods stop trusting the old key:
 
-MCP pods and agents pin the jumpbox's public host key. Pods created after step 3 trust the old and the new key. **Machines allocated before step 3 lose their tunnel for good** when the jumpbox restarts with the new key: their users must allocate new ones. If the key did not leak, wait for those machines to end before the Revoke block. Run step 3 right after the New value block: a jumpbox that restarts on its own before the deploy would serve a key no pod trusts yet.
-
-**New value**
-
-```bash
-ssh-keygen -q -t rsa -b 4096 -m PEM -N '' -C '' -f "$T/new/host-key"
-sm_add host-keys "$T/new/host-key"
-for env in staging prod; do
-  gh variable get MCP_JB_HOST_KEYS --env $env --repo $REPO > "$T/old/host-keys-$env.pub"
-  { cat "$T/old/host-keys-$env.pub"; echo; cat "$T/new/host-key.pub"; } | gh variable set MCP_JB_HOST_KEYS --env $env --repo $REPO && echo "$env MCP_JB_HOST_KEYS: old and new"
-done
-```
-
-**Revoke.** Restart the jumpbox, check that it serves the new key, then trust only that one:
-
-```bash
-ssh root@$JUMPBOX 'systemctl restart jumpbox && sleep 10 && systemctl is-active jumpbox'
-for env in staging prod; do
-  port=JB_PORT_$env
-  check "$env jumpbox serves the new host key" "$(ssh-keyscan -t rsa -p ${!port} $JUMPBOX 2>/dev/null | awk '{print $2, $3}')" "$(awk '{print $1, $2}' "$T/new/host-key.pub")"
-  gh variable set MCP_JB_HOST_KEYS --env $env --repo $REPO < "$T/new/host-key.pub" && echo "$env MCP_JB_HOST_KEYS: new only"
-done
-sm_prune host-keys
-```
-
-**Check**
-
-```bash
-for env in staging prod; do check "$env trusts one host key" "$(gh variable get MCP_JB_HOST_KEYS --env $env --repo $REPO | grep -c .)" 1; done
-```
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
 
 Publish the new public key wherever the old one was published.
 
-### MCP agent tokens
+### Scaleway API key of the jumpbox
 
-An agent's token is a row of the `tokens` table. The change adds a row for the new token, with the same limits, then disables the old row. `mcp` reads the table at each request, so these need no deploy.
+It lets the jumpbox VM read its tokens and host key. It lives in the VM's user-data, not in Secret Manager.
 
-**New value**
+1. List the current keys of the jumpbox application. Note the value in the `ACCESS KEY` column of each line: these are the old keys.
 
-```bash
-sm_get pg-url "$T/pg-url" && pg_url_pw "$T/pg-url" > "$T/pg.pw" && PG_USER=$(pg_url_user "$T/pg-url")
-for env in staging prod; do
-  sm_get agent-token-$env "$T/old/agent-token-$env"
-  openssl rand -hex 32 | tr -d '\n' > "$T/new/agent-token-$env"
-  check "$env agent token added" "$(pg_as "$PG_USER" "$T/pg.pw" <<EOF
-INSERT INTO "mcp-$env".tokens (id, token_hash, description, max_machines, max_lifetime)
-SELECT 'agent-$STAMP', sha256(convert_to('$(cat "$T/new/agent-token-$env")', 'UTF8')), description, max_machines, max_lifetime
-FROM "mcp-$env".tokens WHERE token_hash = sha256(convert_to('$(cat "$T/old/agent-token-$env")', 'UTF8'))
-RETURNING id;
-EOF
-)" agent-$STAMP
-  sm_add agent-token-$env "$T/new/agent-token-$env"
-done
-```
+   ```bash
+   scw iam api-key list bearer-id=95bcc7ee-faff-4a00-bfef-8a4f59630dce
+   ```
 
-Give the new tokens to the agents that use them. Each one reads its token from Secret Manager (`rise-riscv-runner-mcp-<stage>-agent-token`).
+2. Create the new key:
 
-**Revoke.** If you also change the PostgreSQL user, run this block before the PostgreSQL one:
+   ```bash
+   scw iam api-key create application-id=95bcc7ee-faff-4a00-bfef-8a4f59630dce default-project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 description=riscv-runner-jumpbox -o json | jq -j .secret_key > jumpbox-key.new
+   ```
 
-```bash
-for env in staging prod; do
-  check "$env old agent token disabled" "$(pg_as "$PG_USER" "$T/pg.pw" <<EOF
-UPDATE "mcp-$env".tokens SET disabled = true
-WHERE token_hash = sha256(convert_to('$(cat "$T/old/agent-token-$env")', 'UTF8'))
-RETURNING disabled;
-EOF
-)" t
-  sm_prune agent-token-$env
-done
-```
+3. Put it in the VM's user-data:
 
-**Check**
+   ```bash
+   scw instance user-data set server-id=347b1616-6284-463c-a350-d4525a71a792 key=scw-secret-key content=@jumpbox-key.new zone=fr-par-2
+   ```
 
-```bash
-for env in staging prod; do
-  m=MCP_$env
-  refused "$env agent token (old)" "$(agent_code ${!m} "$T/old/agent-token-$env")"
-  accepted "$env agent token (new)" "$(agent_code ${!m} "$T/new/agent-token-$env")"
-done
-```
+4. Restart the jumpbox, so it reads its secrets with the new key. The second command must print `active`:
+
+   ```bash
+   ssh root@$JUMPBOX systemctl restart jumpbox
+   ```
+
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active jumpbox
+   ```
+
+5. Delete each old key noted in step 1:
+
+   ```bash
+   scw iam api-key delete <old access key>
+   ```
+
+6. Restart once more, to prove that the jumpbox works with the new key alone. The second command must print `active`:
+
+   ```bash
+   ssh root@$JUMPBOX systemctl restart jumpbox
+   ```
+
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active jumpbox
+   ```
+
+## Scaleway API key
+
+The key in `RISCV_RUNNER_SCW_SECRET_KEY`. The deploy runs with it and gives it to the containers, which read Secret Manager with it. Scaleway accepts several keys per application, so the old one works until it is deleted.
+
+1. List the current keys of the CI application. Note the value in the `ACCESS KEY` column of each line: these are the old keys.
+
+   ```bash
+   scw iam api-key list bearer-id=6181e0c1-45c5-4a94-8fe4-389deabd5b58
+   ```
+
+2. Create the new key:
+
+   ```bash
+   scw iam api-key create application-id=6181e0c1-45c5-4a94-8fe4-389deabd5b58 default-project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 description=riscv-runner-ci -o json | jq -j .secret_key > scw-key.new
+   ```
+
+3. Store it in Secret Manager and in GitHub:
+
+   ```bash
+   scw secret version create 8e2b3847-2788-4d2d-9c63-7435f09e2249 data=@scw-key.new region=fr-par
+   ```
+
+   ```bash
+   gh secret set RISCV_RUNNER_SCW_SECRET_KEY --org riseproject-dev --visibility selected --repos riscv-runner < scw-key.new
+   ```
+
+4. [Deploy](#deploy). The run uses the new key and gives it to the containers. **Do not go on unless the run is green**: a container that still holds a deleted key cannot restart.
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+5. Delete each old key noted in step 1:
+
+   ```bash
+   scw iam api-key delete <old access key>
+   ```
+
+6. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list 8e2b3847-2788-4d2d-9c63-7435f09e2249 region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete 8e2b3847-2788-4d2d-9c63-7435f09e2249 revision=<number> region=fr-par
+   ```
+
+## MCP agent tokens
+
+An agent's token is a row of the `tokens` table, which holds its SHA-256. The change adds a row for the new token, with the same limits, then disables the old row. `mcp` reads the table at each request, so no deploy is needed.
+
+The steps are written for staging. For prod, use `prod` in the file names, the secret `78db1d44-c777-4c7f-9b58-bd741134abd8` and the schema `"mcp-prod"`. If the [PostgreSQL](#postgresql) user is changed too, do this section first.
+
+1. Save the current token and generate the new one:
+
+   ```bash
+   scw secret version access 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=latest_enabled raw=true region=fr-par > agent-token-staging.old
+   ```
+
+   ```bash
+   openssl rand -hex 32 | tr -d '\n' > agent-token-staging.new
+   ```
+
+2. Print the SHA-256 of both. The first line is the old hash, the second the new hash:
+
+   ```bash
+   sha256sum agent-token-staging.old agent-token-staging.new
+   ```
+
+3. Find the prod control plane and fetch the database URL:
+
+   ```bash
+   CP=$(scw instance server list zone=fr-par-2 name=riscv-runner-control-plane-0 -o json | jq -r '.[0].public_ip.address'); echo $CP
+   ```
+
+   ```bash
+   scw secret version access 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=latest_enabled raw=true region=fr-par > pg-url
+   ```
+
+4. Open a database session:
+
+   ```bash
+   ssh -t root@$CP "psql '$(cat pg-url)'"
+   ```
+
+5. At the prompt, add the row of the new token. Replace the two hashes with those of step 2, and the date with today's. It must answer `INSERT 0 1`:
+
+   ```sql
+   INSERT INTO "mcp-staging".tokens (id, token_hash, description, max_machines, max_lifetime)
+   SELECT 'agent-20270131', decode('<new hash>', 'hex'), description, max_machines, max_lifetime
+   FROM "mcp-staging".tokens WHERE token_hash = decode('<old hash>', 'hex');
+   ```
+
+   Keep the session open.
+
+6. In a second terminal, in the same folder, store the new token:
+
+   ```bash
+   scw secret version create 7dc69ac0-6e10-41ae-832d-d64e14c617be data=@agent-token-staging.new region=fr-par
+   ```
+
+7. Give the new token to the agents that use it. Each one reads it from Secret Manager (`rise-riscv-runner-mcp-staging-agent-token`).
+8. Back in the database session, disable the old token. It must answer `UPDATE 1`:
+
+   ```sql
+   UPDATE "mcp-staging".tokens SET disabled = true WHERE token_hash = decode('<old hash>', 'hex');
+   ```
+
+   Then leave the session:
+
+   ```sql
+   \q
+   ```
+
+9. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list 7dc69ac0-6e10-41ae-832d-d64e14c617be region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=<number> region=fr-par
+   ```
 
 ## If a deploy fails
 
@@ -537,99 +935,197 @@ The service is still up: Scaleway keeps the previous version serving. It does so
 
    | Log line | Cause | Fix |
    |---|---|---|
-   | `unreadable secrets: X (secret <id>): ... HTTP 404` | The secret has no enabled version, or the ID in `serverless.yml` is wrong | Store a version (`sm_add`), or fix the ID |
+   | `unreadable secrets: X (secret <id>): ... HTTP 404` | The secret has no enabled version, or the ID in `serverless.yml` is wrong | Store a version, or fix the ID |
    | `unreadable secrets: ... HTTP 403` | The CI application may not read Secret Manager | Give it back its policy ([One-time setup](#one-time-setup), step 1) |
-   | `unreadable secrets: ... HTTP 401` | The key in `RISCV_RUNNER_SCW_SECRET_KEY` was deleted or has expired | Change the CI key ([Scaleway API keys](#scaleway-api-keys)) |
+   | `unreadable secrets: ... HTTP 401` | The key in `RISCV_RUNNER_SCW_SECRET_KEY` was deleted or has expired | Change it ([Scaleway API key](#scaleway-api-key)) |
    | `missing required env: ...` | A variable is not set in `serverless.yml` or in the workflow | Set it |
-   | `init gh:`, `init k8s:`, `init db:` | The newest version of that secret is malformed | `sm_undo <name>` deletes that version, so the previous one is read again. Then redo its **New value** block |
+   | `init gh:`, `init k8s:`, `init db:` | The newest version of that secret is malformed | Delete that version (below), then redo the section that created it |
 
-   A value that is well formed but wrong (a password PostgreSQL refuses) does not always fail the deploy. That is why each **New value** block checks the credential before it stores it.
-
-2. The Serverless plugin refuses to update a container whose last deploy failed (status `error`). Once the cause is fixed, redeploy that container by hand:
+2. To go back to the previous value of a secret, delete its newest version. This only works while the previous version has not been deleted. List the versions, then delete the highest revision:
 
    ```bash
-   scw container container list region=fr-par -o json | jq -r '.[] | "\(.id)  \(.name)  \(.status)"'
+   scw secret version list <secret id> region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete <secret id> revision=<highest number> region=fr-par
+   ```
+
+3. The Serverless plugin refuses to update a container whose last deploy failed (status `error`). Once the cause is fixed, list the containers and redeploy each one in `error` by hand:
+
+   ```bash
+   scw container container list region=fr-par
+   ```
+
+   ```bash
    scw container container redeploy <container id> region=fr-par
    ```
 
    On a `scw` older than 2.56, the last command is `scw container container deploy`.
 
-3. Run `deploy` again.
+4. [Deploy](#deploy) again.
+
+A value that is well formed but wrong (a password PostgreSQL refuses) does not always fail the deploy. That is why each section checks the new credential before it stores it.
 
 ## One-time setup
 
 **1. Let the CI key read Secret Manager.** The containers read their secrets with it, including the list of a secret's versions:
 
 ```bash
-scw iam policy create name=rise-riscv-runner-ci-secrets application-id=$CI_APP \
-  rules.0.permission-set-names.0=SecretManagerReadOnly \
-  rules.0.permission-set-names.1=SecretManagerSecretAccess \
-  rules.0.project-ids.0=$PROJECT >/dev/null && echo "CI application: can read Secret Manager"
+scw iam policy create name=rise-riscv-runner-ci-secrets application-id=6181e0c1-45c5-4a94-8fe4-389deabd5b58 rules.0.permission-set-names.0=SecretManagerReadOnly rules.0.permission-set-names.1=SecretManagerSecretAccess rules.0.project-ids.0=03a2e06e-e7c1-45a6-9f05-775d813c2e28
 ```
 
-**2. One version per secret.** `ghfe` and `mcp` accept every enabled version of the webhook secret, the trace secret and the jumpbox tokens. An old version that is still enabled would be accepted again:
+**2. One version per secret.** `ghfe` and `mcp` accept every enabled version of the webhook secret, the trace secret and the jumpbox tokens. An old version that is still enabled would be accepted again. List the versions of each of the four:
 
 ```bash
-sm_status
+scw secret version list f1999934-97fe-4545-9564-e4cda3149627 region=fr-par
 ```
-
-Run `sm_prune <name>` for each line that prints `FAIL`, until all print `OK`.
-
-**3. Deploy.**
 
 ```bash
-deploy
+scw secret version list 892d2e8c-8e73-4d55-abdd-df4f87198c01 region=fr-par
 ```
-
-**4. Delete the GitHub secrets the deploy no longer reads**, and the repository copies from before them. `not found` errors are fine:
 
 ```bash
-for s in GHAPP_WEBHOOK_SECRET GHAPP_ORG_PRIVATE_KEY GHAPP_PERSONAL_PRIVATE_KEY POSTGRES_URL TRACE_API_SECRET STAGING_K8S_KUBECONFIG_GH_APP PROD_K8S_KUBECONFIG_GH_APP STAGING_MCP_JB_TOKEN_SHA256 PROD_MCP_JB_TOKEN_SHA256; do
-  gh secret delete RISCV_RUNNER_$s --org $ORG
-done
-for s in GHAPP_ORG_PRIVATE_KEY GHAPP_PERSONAL_PRIVATE_KEY GHAPP_WEBHOOK_SECRET POSTGRES_URL TRACE_API_SECRET SCW_ACCESS_KEY_ID SCW_SECRET_KEY; do gh secret delete $s --repo $REPO; done
-for env in staging prod; do for s in K8S_KUBECONFIG K8S_KUBECONFIG_GH_APP K8S_KUBECONFIG_GH_DEPLOY; do gh secret delete $s --repo $REPO --env $env; done; done
+scw secret version list f9996b47-e44c-44a5-a5b4-0a502bbb5d69 region=fr-par
 ```
 
-**5. PostgreSQL roles.** Skip this if `riscv-runner-admin` already exists (`scw rdb user list instance-id=$DB_ID -o json | jq -r '.[].name'`). `riscv-runner-admin` hands out the `app_owner` role. Its password is reset each time it is used and stored nowhere.
+```bash
+scw secret version list 219fd116-ffce-45e3-8f07-717b7bd3d536 region=fr-par
+```
 
-1. Install the PostgreSQL client on the prod control plane:
+Where a list shows more than one revision with the status `enabled`, delete every one except the highest:
+
+```bash
+scw secret version delete <secret id> revision=<number> region=fr-par
+```
+
+**3. [Deploy](#deploy).**
+
+```bash
+gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+```
+
+**4. Delete the GitHub secrets the deploy no longer reads.** Do this once the deploy of step 3 is green:
+
+```bash
+gh secret delete RISCV_RUNNER_GHAPP_WEBHOOK_SECRET --org riseproject-dev
+gh secret delete RISCV_RUNNER_GHAPP_ORG_PRIVATE_KEY --org riseproject-dev
+gh secret delete RISCV_RUNNER_GHAPP_PERSONAL_PRIVATE_KEY --org riseproject-dev
+gh secret delete RISCV_RUNNER_POSTGRES_URL --org riseproject-dev
+gh secret delete RISCV_RUNNER_TRACE_API_SECRET --org riseproject-dev
+gh secret delete RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_APP --org riseproject-dev
+gh secret delete RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_APP --org riseproject-dev
+gh secret delete RISCV_RUNNER_STAGING_MCP_JB_TOKEN_SHA256 --org riseproject-dev
+gh secret delete RISCV_RUNNER_PROD_MCP_JB_TOKEN_SHA256 --org riseproject-dev
+```
+
+Older copies may remain as secrets of the repository or of its environments. List them, and delete those no workflow reads:
+
+```bash
+gh secret list --repo riseproject-dev/riscv-runner
+```
+
+```bash
+gh secret list --repo riseproject-dev/riscv-runner --env staging
+```
+
+```bash
+gh secret list --repo riseproject-dev/riscv-runner --env prod
+```
+
+**5. PostgreSQL roles.** The [PostgreSQL](#postgresql) section needs the admin user `riscv-runner-admin` and the `app_owner` role. Skip this step if the first command lists `riscv-runner-admin`:
+
+```bash
+scw rdb user list instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43
+```
+
+1. Find the prod control plane and install the PostgreSQL client on it:
 
    ```bash
-   ssh root@$CP_prod 'apt-get update -q >/dev/null && apt-get install -y -q postgresql-client >/dev/null && psql --version'
+   CP=$(scw instance server list zone=fr-par-2 name=riscv-runner-control-plane-0 -o json | jq -r '.[0].public_ip.address'); echo $CP
    ```
 
-2. Create `riscv-runner-admin` and check that it can create roles:
-
    ```bash
-   new_pw > "$T/admin.pw"
-   scw rdb user create instance-id=$DB_ID name=riscv-runner-admin password="$(cat "$T/admin.pw")" is-admin=true >/dev/null
-   scw rdb instance wait $DB_ID >/dev/null
-   check "riscv-runner-admin can create roles" "$(pg_as riscv-runner-admin "$T/admin.pw" <<< 'SELECT rolcreaterole FROM pg_roles WHERE rolname = current_user;')" t
+   ssh root@$CP apt-get install -y postgresql-client
    ```
 
-3. Create `app_owner` and give it every table:
+2. Create the admin user:
 
    ```bash
-   sm_get pg-url "$T/old/pg-url"
-   pg_url_pw "$T/old/pg-url" > "$T/old/pg.pw"
-   OLD_PG_USER=$(pg_url_user "$T/old/pg-url"); echo "current database user: $OLD_PG_USER"
-   pg_as riscv-runner-admin "$T/admin.pw" <<EOF
+   echo "$(openssl rand -hex 24)-Aa1" > admin.password
+   ```
+
+   ```bash
+   scw rdb user create instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=riscv-runner-admin password="$(cat admin.password)" is-admin=true
+   ```
+
+   ```bash
+   scw rdb instance wait 218abfc6-35d1-4f57-a3f4-77b90562ba43
+   ```
+
+3. Save the current URL and read the name of the current user from it. It prints the name:
+
+   ```bash
+   scw secret version access 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=latest_enabled raw=true region=fr-par > pg-url
+   ```
+
+   ```bash
+   sed -E 's|.*//([^:]+):.*|\1|' pg-url
+   ```
+
+4. Print the admin password and copy it, then open a database session as the admin and paste it when asked:
+
+   ```bash
+   cat admin.password
+   ```
+
+   ```bash
+   ssh -t root@$CP psql -h 172.16.16.38 -U riscv-runner-admin rdb
+   ```
+
+5. At the prompt, create `app_owner` and make the current user a member. Replace the name with the one step 3 printed:
+
+   ```sql
    CREATE ROLE app_owner NOLOGIN;
-   GRANT app_owner TO "$OLD_PG_USER";
-   EOF
-   pg_as "$OLD_PG_USER" "$T/old/pg.pw" <<< 'REASSIGN OWNED BY CURRENT_USER TO app_owner;'
-   check "everything belongs to app_owner" "$(pg_as riscv-runner-admin "$T/admin.pw" <<'EOF'
-   SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname IN ('prod', 'staging', 'mcp-prod', 'mcp-staging') AND c.relowner <> 'app_owner'::regrole
-   UNION ALL
+   ```
+
+   ```sql
+   GRANT app_owner TO "<current user>";
+   ```
+
+   ```sql
+   \q
+   ```
+
+6. Open a database session as the current user:
+
+   ```bash
+   ssh -t root@$CP "psql '$(cat pg-url)'"
+   ```
+
+7. Give everything it owns to `app_owner`:
+
+   ```sql
+   REASSIGN OWNED BY CURRENT_USER TO app_owner;
+   ```
+
+8. Check that nothing is left behind. Both queries must answer `(0 rows)`:
+
+   ```sql
+   SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('prod', 'staging', 'mcp-prod', 'mcp-staging') AND c.relowner <> 'app_owner'::regrole;
+   ```
+
+   ```sql
    SELECT nspname FROM pg_namespace
    WHERE nspname IN ('prod', 'staging', 'mcp-prod', 'mcp-staging') AND nspowner <> 'app_owner'::regrole;
-   EOF
-   )" ""
    ```
 
-   From now on, apply DDL changes after `SET ROLE app_owner;`, so new tables belong to `app_owner` too.
+   ```sql
+   \q
+   ```
+
+From now on, apply DDL changes after `SET ROLE app_owner;`, so new tables belong to `app_owner` too.
 
 ## Not covered
 
