@@ -4,7 +4,6 @@ package main
 
 import (
 	"crypto/subtle"
-	"encoding/hex"
 	"fmt"
 	"net"
 	"strconv"
@@ -21,7 +20,7 @@ type Config struct {
 	internal.Config
 
 	KeyType string
-	// Several hashes are accepted at once during a rotation.
+	// The old and the new token are both accepted while it is being changed.
 	JBTokenHashes [][]byte
 	// JBHostKeys are authorized_keys lines without comment.
 	JBHostKeys  []string
@@ -59,7 +58,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PublicURL:      strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
 		MachineConfigs: internal.MCPMachineConfigs,
 	}
-	jbTokenHashes := env.RequiredLines("MCP_JB_TOKEN_SHA256")
+	cfg.LoadKube(env)
+	jbTokens := env.SecretValues("MCP_JB_TOKEN")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -69,12 +69,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if err := validateKeyType(cfg.KeyType); err != nil {
 		return Config{}, fmt.Errorf("MCP_SSH_KEY_TYPE: %w", err)
 	}
-	for _, line := range jbTokenHashes {
-		h, err := hex.DecodeString(line)
-		if err != nil || len(h) != 32 {
-			return Config{}, fmt.Errorf("MCP_JB_TOKEN_SHA256: want 64 hex characters per line")
-		}
-		cfg.JBTokenHashes = append(cfg.JBTokenHashes, h)
+	for _, tok := range jbTokens {
+		cfg.JBTokenHashes = append(cfg.JBTokenHashes, hashToken(tok))
 	}
 	var err error
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {

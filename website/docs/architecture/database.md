@@ -6,7 +6,7 @@ nav_order: 5
 
 # Database Schema
 
-Persistent state for the service lives in a single Scaleway Managed PostgreSQL database. Tables are isolated by schema (`prod` or `staging`), selected per-connection via `SET search_path`. There is no auto-migration: the DDL below is the source of truth and must be applied by hand when it changes. Apply it after `SET ROLE app_owner;`, so new objects belong to the role every service user is a member of (see [Rotating secrets](../operations/runbooks#rotating-secrets)).
+Persistent state for the service lives in a single Scaleway Managed PostgreSQL database. Tables are isolated by schema (`prod` or `staging`), selected per-connection via `SET search_path`. There is no auto-migration: the DDL below is the source of truth and must be applied by hand when it changes. Apply it after `SET ROLE app_owner;`, so new objects belong to the role every service user is a member of (see [Secrets](../operations/secrets#postgresql)).
 
 The schema models three things:
 
@@ -191,4 +191,4 @@ WHERE entity_id = $1 AND job_labels = $2
 
 ## Connection settings
 
-The runtime opens a `pgxpool.Pool` with `PostgresMaxConn = 10` and a separate `pgx.Conn` for the `LISTEN` channel. The DSN is read from `POSTGRES_URL`; the schema (`prod` or `staging`) is selected per-connection via `SET search_path` in the post-connect hook. SSL is required by Scaleway (`sslmode=require`).
+The runtime opens a `pgxpool.Pool` with `PostgresMaxConn = 10` and a separate `pgx.Conn` for the `LISTEN` channel. The DSN is the `POSTGRES_URL` secret; the schema (`prod` or `staging`) is selected per-connection via `SET search_path` in the post-connect hook. SSL is required by Scaleway (`sslmode=require`).

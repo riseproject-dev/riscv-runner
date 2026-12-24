@@ -6,9 +6,12 @@
 package internal
 
 import (
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +20,10 @@ const (
 
 	PostgresMaxConn = 10
 	HTTPPort        = 8080
+
+	// SecretIDSuffix turns a secret's variable name into the variable that
+	// holds its Secret Manager ID.
+	SecretIDSuffix = "_SECRET_ID"
 )
 
 const (
@@ -72,6 +79,7 @@ func RandSuffix(n int) string {
 type Config struct {
 	Prod        bool
 	PostgresURL string
+	// K8sKubeYAML is empty in ghfe, which never talks to Kubernetes.
 	K8sKubeYAML string
 	LogLevel    string
 
@@ -79,36 +87,23 @@ type Config struct {
 	PostgresSchema string
 }
 
-// Env reads environment variables and collects every missing required one,
-// so a load failure reports them all at once.
+// Env reads configuration and collects every failure, so a load error
+// reports them all at once.
 type Env struct {
 	getenv  func(string) string
+	secrets SecretStore
 	missing []string
+	failed  []string
 }
 
 func NewEnv(getenv func(string) string) *Env { return &Env{getenv: getenv} }
 
 func (e *Env) Required(name string) string {
 	v := e.getenv(name)
-	if v == "" {
+	if v == "" && !slices.Contains(e.missing, name) {
 		e.missing = append(e.missing, name)
 	}
 	return v
-}
-
-// RequiredLines reads one value per non-blank line, so a secret can hold its
-// old and new value side by side during a rotation.
-func (e *Env) RequiredLines(name string) []string {
-	var out []string
-	for _, line := range strings.Split(e.getenv(name), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			out = append(out, line)
-		}
-	}
-	if len(out) == 0 {
-		e.missing = append(e.missing, name)
-	}
-	return out
 }
 
 func (e *Env) Optional(name, def string) string {
@@ -118,27 +113,103 @@ func (e *Env) Optional(name, def string) string {
 	return def
 }
 
-// Err lists every missing required variable; callers should exit with
-// status 2 on a load failure.
-func (e *Env) Err() error {
-	if len(e.missing) == 0 {
-		return nil
+// Secret returns the variable when it is set (tests, local runs). Otherwise
+// it reads the newest enabled version of the Secret Manager secret whose ID
+// is in <name>_SECRET_ID.
+func (e *Env) Secret(name string) string {
+	if v := e.getenv(name); v != "" {
+		return v
 	}
-	return fmt.Errorf("missing required env: %s", strings.Join(e.missing, ", "))
+	if vs := e.fetch(name, false); len(vs) > 0 {
+		return vs[0]
+	}
+	return ""
 }
 
-// LoadConfig reads the shared variables from env. Check env.Err() once the
-// workload-specific variables are read too.
+// SecretValues is Secret for a value that must change without an outage: it
+// returns every enabled version, so the old and the new value are both
+// accepted until the old version is deleted. A variable holds one per line.
+func (e *Env) SecretValues(name string) []string {
+	if v := e.getenv(name); v != "" {
+		return nonBlank(strings.Split(v, "\n"))
+	}
+	return e.fetch(name, true)
+}
+
+func (e *Env) fetch(name string, all bool) []string {
+	id := e.getenv(name + SecretIDSuffix)
+	if id == "" {
+		e.Required(name + SecretIDSuffix)
+		return nil
+	}
+	if e.secrets == nil {
+		key := e.Required("SECRET_MANAGER_API_KEY")
+		if key == "" {
+			return nil
+		}
+		e.secrets = NewScwSecrets(key, e.Optional("SECRET_MANAGER_REGION", "fr-par"), e.getenv("SECRET_MANAGER_API_URL"))
+	}
+	var values []string
+	var err error
+	if all {
+		values, err = e.secrets.Enabled(context.Background(), id)
+	} else {
+		var v string
+		v, err = e.secrets.Latest(context.Background(), id)
+		values = []string{v}
+	}
+	if err == nil {
+		if values = nonBlank(values); len(values) == 0 {
+			err = errors.New("empty value")
+		}
+	}
+	if err != nil {
+		e.failed = append(e.failed, fmt.Sprintf("%s (secret %s): %v", name, id, err))
+		return nil
+	}
+	return values
+}
+
+func nonBlank(in []string) []string {
+	var out []string
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Err lists every missing variable and every secret that could not be read;
+// callers should exit with status 2 on a load failure.
+func (e *Env) Err() error {
+	var parts []string
+	if len(e.missing) > 0 {
+		parts = append(parts, "missing required env: "+strings.Join(e.missing, ", "))
+	}
+	if len(e.failed) > 0 {
+		parts = append(parts, "unreadable secrets: "+strings.Join(e.failed, "; "))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(parts, "; "))
+}
+
+// LoadConfig reads the variables every binary needs. Check env.Err() once
+// the workload-specific ones are read too.
 func LoadConfig(env *Env) Config {
 	cfg := Config{
 		Prod:        strings.EqualFold(env.getenv("PROD"), "true"),
-		PostgresURL: env.Required("POSTGRES_URL"),
-		K8sKubeYAML: env.Required("K8S_KUBECONFIG"),
+		PostgresURL: env.Secret("POSTGRES_URL"),
 		LogLevel:    env.Optional("LOGLEVEL", "INFO"),
 	}
 	cfg.ApplyStage()
 	return cfg
 }
+
+// LoadKube reads the kubeconfig, for the binaries that talk to Kubernetes.
+func (cfg *Config) LoadKube(env *Env) { cfg.K8sKubeYAML = env.Secret("K8S_KUBECONFIG") }
 
 // Stage names the deployment: "prod" or "staging". It is also the CI schema
 // and the image tag.
