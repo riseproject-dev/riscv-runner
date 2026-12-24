@@ -96,6 +96,21 @@ func (e *Env) Required(name string) string {
 	return v
 }
 
+// RequiredLines reads one value per non-blank line, so a secret can hold its
+// old and new value side by side during a rotation.
+func (e *Env) RequiredLines(name string) []string {
+	var out []string
+	for _, line := range strings.Split(e.getenv(name), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	if len(out) == 0 {
+		e.missing = append(e.missing, name)
+	}
+	return out
+}
+
 func (e *Env) Optional(name, def string) string {
 	if v := e.getenv(name); v != "" {
 		return v

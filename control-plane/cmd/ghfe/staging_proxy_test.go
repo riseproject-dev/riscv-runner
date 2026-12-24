@@ -40,10 +40,10 @@ func (s *stubRT) RoundTrip(req *http.Request) (*http.Response, error) {
 func prodAppWithProxy(rt *stubRT) (*App, *testutil.FakeCIDB) {
 	db := testutil.NewFakeCIDB()
 	cfg := internal.CIConfig{
-		Config:        internal.Config{Prod: true},
-		WebhookSecret: webhookSecret,
-		StagingURL:    "https://staging.example/ghfe",
-		ImageUbuntu24: "img24",
+		Config:         internal.Config{Prod: true},
+		WebhookSecrets: []string{webhookSecret},
+		StagingURL:     "https://staging.example/ghfe",
+		ImageUbuntu24:  "img24",
 	}
 	return &App{Config: cfg, DB: db, GH: &testutil.FakeGH{}, StagingProxy: &http.Client{Transport: rt}}, db
 }

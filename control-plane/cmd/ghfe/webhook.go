@@ -31,7 +31,7 @@ func (a *App) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signature := r.Header.Get(internal.HookSignatureHeader)
-	if ok, msg := verifySignature(body, signature, a.Config.WebhookSecret); !ok {
+	if ok, msg := verifySignature(body, signature, a.Config.WebhookSecrets); !ok {
 		slog.Warn("Webhook signature verification failed", "reason", msg)
 		httpError(w, 401, msg)
 		return

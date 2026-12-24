@@ -72,7 +72,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	cfg := Config{
 		Config:         base,
 		KeyType:        "rsa-2048",
-		JBTokenHash:    hashToken(jbToken),
+		JBTokenHashes:  [][]byte{hashToken(jbToken)},
 		JBHostKeys:     []string{testHostKey(t)},
 		JBHost:         "jumpbox.example",
 		JBPort:         22,
@@ -566,6 +566,13 @@ func TestLoadConfig(t *testing.T) {
 	}
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
+
+	env["MCP_JB_TOKEN_SHA256"] = hex.EncodeToString(hashToken("old")) + "\n" + hex.EncodeToString(hashToken(jbToken)) + "\n"
+	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil ||
+		!cfg.acceptsJBToken("old") || !cfg.acceptsJBToken(jbToken) || cfg.acceptsJBToken("other") {
+		t.Errorf("two token hashes: %v", err)
+	}
+	env["MCP_JB_TOKEN_SHA256"] = hex.EncodeToString(hashToken(jbToken))
 
 	for k, v := range map[string]string{
 		"MCP_SSH_KEY_TYPE":    "dsa",

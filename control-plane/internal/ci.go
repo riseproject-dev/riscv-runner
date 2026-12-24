@@ -186,10 +186,11 @@ func intPtr(v int) *int { return &v }
 type CIConfig struct {
 	Config
 
-	ProdURL       string
-	StagingURL    string
-	TraceSecret   string
-	WebhookSecret string
+	ProdURL    string
+	StagingURL string
+	// Several values are accepted at once during a rotation.
+	TraceSecrets   []string
+	WebhookSecrets []string
 
 	GHAppOrgKey      string
 	GHAppPersonalKey string
@@ -210,8 +211,8 @@ func LoadCIConfig(getenv func(string) string) (CIConfig, error) {
 		StagingURL: env.Required("STAGING_URL"),
 	}
 	cfg.Config = LoadConfig(env)
-	cfg.TraceSecret = env.Required("TRACE_API_SECRET")
-	cfg.WebhookSecret = env.Required("GHAPP_WEBHOOK_SECRET")
+	cfg.TraceSecrets = env.RequiredLines("TRACE_API_SECRET")
+	cfg.WebhookSecrets = env.RequiredLines("GHAPP_WEBHOOK_SECRET")
 	cfg.GHAppOrgKey = env.Required("GHAPP_ORG_PRIVATE_KEY")
 	cfg.GHAppPersonalKey = env.Required("GHAPP_PERSONAL_PRIVATE_KEY")
 	if err := env.Err(); err != nil {

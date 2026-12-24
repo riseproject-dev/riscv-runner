@@ -3,7 +3,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -66,7 +65,7 @@ type lookupResponse struct {
 // here only ever deny access.
 func (a *App) handleLookup(w http.ResponseWriter, r *http.Request) {
 	tok := bearerToken(r)
-	if tok == "" || subtle.ConstantTimeCompare(hashToken(tok), a.Config.JBTokenHash) != 1 {
+	if tok == "" || !a.Config.acceptsJBToken(tok) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

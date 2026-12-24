@@ -3,16 +3,21 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strconv"
 )
 
-// requireTraceAuth returns true when the bearer matches TRACE_API_SECRET.
-// On failure it writes the 401 response.
+// requireTraceAuth returns true when the bearer matches one of the
+// TRACE_API_SECRET values. On failure it writes the 401 response.
 func (a *App) requireTraceAuth(w http.ResponseWriter, r *http.Request) bool {
-	want := "Bearer " + a.Config.TraceSecret
-	if r.Header.Get("Authorization") != want {
+	got := []byte(r.Header.Get("Authorization"))
+	ok := 0
+	for _, secret := range a.Config.TraceSecrets {
+		ok |= subtle.ConstantTimeCompare(got, []byte("Bearer "+secret))
+	}
+	if ok != 1 {
 		httpError(w, 401, "Unauthorized")
 		return false
 	}

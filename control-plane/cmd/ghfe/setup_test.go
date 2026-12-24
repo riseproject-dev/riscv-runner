@@ -14,7 +14,7 @@ import (
 
 func newSetupApp(gh *testutil.FakeGH) *App {
 	return &App{
-		Config: internal.CIConfig{Config: internal.Config{Prod: false}, WebhookSecret: "x"},
+		Config: internal.CIConfig{Config: internal.Config{Prod: false}, WebhookSecrets: []string{"x"}},
 		DB:     testutil.NewFakeCIDB(),
 		GH:     gh,
 	}

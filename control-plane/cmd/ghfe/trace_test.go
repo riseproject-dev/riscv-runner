@@ -14,7 +14,7 @@ import (
 
 func newTraceApp() (*App, *testutil.FakeCIDB) {
 	db := testutil.NewFakeCIDB()
-	cfg := internal.CIConfig{TraceSecret: "trace-secret"}
+	cfg := internal.CIConfig{TraceSecrets: []string{"trace-secret"}}
 	return &App{Config: cfg, DB: db, GH: &testutil.FakeGH{}}, db
 }
 
@@ -33,6 +33,18 @@ func TestTrace_RequiresAuth(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		if w.Code != 401 {
 			t.Errorf("%s: status=%d want 401", path, w.Code)
+		}
+	}
+}
+
+func TestTrace_AcceptsEverySecret(t *testing.T) {
+	app, _ := newTraceApp()
+	app.Config.TraceSecrets = []string{"old", "new"}
+	for bearer, want := range map[string]bool{"old": true, "new": true, "other": false, "": false} {
+		r := httptest.NewRequest("GET", "/trace/entity/1", nil)
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		if got := app.requireTraceAuth(httptest.NewRecorder(), r); got != want {
+			t.Errorf("bearer %q: got %v want %v", bearer, got, want)
 		}
 	}
 }

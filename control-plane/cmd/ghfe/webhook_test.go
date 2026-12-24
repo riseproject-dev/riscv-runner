@@ -27,10 +27,10 @@ var testSender = map[string]any{"id": float64(4242)}
 func newTestApp() (*App, *testutil.FakeCIDB) {
 	db := testutil.NewFakeCIDB()
 	cfg := internal.CIConfig{
-		Config:        internal.Config{Prod: false},
-		WebhookSecret: webhookSecret,
-		ImageUbuntu24: "img24",
-		ImageUbuntu26: "img26",
+		Config:         internal.Config{Prod: false},
+		WebhookSecrets: []string{webhookSecret},
+		ImageUbuntu24:  "img24",
+		ImageUbuntu26:  "img26",
 	}
 	return &App{Config: cfg, DB: db, GH: &testutil.FakeGH{}}, db
 }
@@ -62,6 +62,19 @@ func TestWebhook_SignatureMismatch(t *testing.T) {
 	}
 	if len(db.Events) != 0 {
 		t.Fatalf("no event row expected, got %d", len(db.Events))
+	}
+}
+
+func TestVerifySignature_AnySecret(t *testing.T) {
+	body := []byte(`{}`)
+	mac := hmac.New(sha256.New, []byte("new"))
+	mac.Write(body)
+	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if ok, _ := verifySignature(body, sig, []string{"old", "new"}); !ok {
+		t.Error("signature by the second secret rejected")
+	}
+	if ok, _ := verifySignature(body, sig, []string{"old"}); ok {
+		t.Error("signature by an unknown secret accepted")
 	}
 }
 

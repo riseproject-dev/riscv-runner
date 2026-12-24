@@ -6,7 +6,7 @@ nav_order: 5
 
 # Database Schema
 
-Persistent state for the service lives in a single Scaleway Managed PostgreSQL database. Tables are isolated by schema (`prod` or `staging`), selected per-connection via `SET search_path`. There is no auto-migration: the DDL below is the source of truth and must be applied by hand when it changes.
+Persistent state for the service lives in a single Scaleway Managed PostgreSQL database. Tables are isolated by schema (`prod` or `staging`), selected per-connection via `SET search_path`. There is no auto-migration: the DDL below is the source of truth and must be applied by hand when it changes. Apply it after `SET ROLE app_owner;`, so new objects belong to the role every service user is a member of (see [Rotating secrets](../operations/runbooks#rotating-secrets)).
 
 The schema models three things:
 
@@ -156,13 +156,6 @@ CREATE TABLE machines (
 );
 
 CREATE INDEX idx_machines_active ON machines (status) WHERE status IN ('provisioning', 'ready');
-
--- Shared placeholder agent token (64 '0' characters) until token issuance exists.
-INSERT INTO tokens (id, token_hash, description, max_machines, max_lifetime)
-VALUES ('placeholder',
-        sha256(convert_to(repeat('0', 64), 'UTF8')),
-        'shared placeholder until token issuance exists',
-        4, '8 hours');
 ```
 
 - Private keys are never stored, and no column records a key type: fingerprints and `authorized_keys` lines carry it.

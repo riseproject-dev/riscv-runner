@@ -27,6 +27,21 @@ func TestEnv(t *testing.T) {
 	}
 }
 
+func TestEnv_RequiredLines(t *testing.T) {
+	vars := map[string]string{"TWO": " old \n\nnew\n", "BLANK": " \n"}
+	env := NewEnv(func(k string) string { return vars[k] })
+	if got := env.RequiredLines("TWO"); len(got) != 2 || got[0] != "old" || got[1] != "new" {
+		t.Errorf("RequiredLines = %q", got)
+	}
+	if env.Err() != nil {
+		t.Errorf("Err = %v", env.Err())
+	}
+	env.RequiredLines("BLANK")
+	if err := env.Err(); err == nil || !strings.Contains(err.Error(), "BLANK") {
+		t.Errorf("Err = %v, want BLANK missing", err)
+	}
+}
+
 func TestLoadConfig_Stage(t *testing.T) {
 	for prod, want := range map[string][3]string{
 		"true": {"prod", "riscv-runner-ci-", "riscv-runner-mcp-"},

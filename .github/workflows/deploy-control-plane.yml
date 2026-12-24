@@ -36,7 +36,6 @@ jobs:
           fetch-depth: 0
           sparse-checkout: |
             control-plane
-            .github/actions
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -74,7 +73,6 @@ jobs:
         with:
           sparse-checkout: |
             control-plane
-            .github/actions
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -122,7 +120,6 @@ jobs:
           sparse-checkout: |
             control-plane
             bin/check-health.py
-            .github/actions
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -158,24 +155,18 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:staging \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
-      - name: Fetch secrets from Scaleway Secret Manager
-        uses: ./.github/actions/scw-secrets
-        with:
-          scw-secret-key: ${{ secrets.SCW_SECRET_KEY }}
-          secrets: |
-            GHAPP_WEBHOOK_SECRET=f1999934-97fe-4545-9564-e4cda3149627
-            GHAPP_ORG_PRIVATE_KEY=a535d471-0ffd-4c6b-9543-838d9f199496
-            GHAPP_PERSONAL_PRIVATE_KEY=8d918f43-78e0-4aca-a1dd-2b566257bd5e
-            K8S_KUBECONFIG=04c93d80-9ae9-4269-a089-f471dc88e5a5
-            POSTGRES_URL=8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a
-            TRACE_API_SECRET=892d2e8c-8e73-4d55-abdd-df4f87198c01
-            MCP_JB_TOKEN_SHA256=sha256:f9996b47-e44c-44a5-a5b4-0a502bbb5d69
-
       - name: Deploy to Scaleway
         working-directory: control-plane
         run: npm ci && npx serverless deploy --stage=staging
         env:
-          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.RISCV_RUNNER_SCW_SECRET_KEY }}
+          GHAPP_WEBHOOK_SECRET: ${{ secrets.RISCV_RUNNER_GHAPP_WEBHOOK_SECRET }}
+          GHAPP_ORG_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_ORG_PRIVATE_KEY }}
+          GHAPP_PERSONAL_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_PERSONAL_PRIVATE_KEY }}
+          POSTGRES_URL: ${{ secrets.RISCV_RUNNER_POSTGRES_URL }}
+          TRACE_API_SECRET: ${{ secrets.RISCV_RUNNER_TRACE_API_SECRET }}
+          K8S_KUBECONFIG: ${{ secrets.RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_APP }}
+          MCP_JB_TOKEN_SHA256: ${{ secrets.RISCV_RUNNER_STAGING_MCP_JB_TOKEN_SHA256 }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
@@ -208,7 +199,6 @@ jobs:
         with:
           sparse-checkout: |
             control-plane
-            .github/actions
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -244,24 +234,18 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:prod \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
-      - name: Fetch secrets from Scaleway Secret Manager
-        uses: ./.github/actions/scw-secrets
-        with:
-          scw-secret-key: ${{ secrets.SCW_SECRET_KEY }}
-          secrets: |
-            GHAPP_WEBHOOK_SECRET=f1999934-97fe-4545-9564-e4cda3149627
-            GHAPP_ORG_PRIVATE_KEY=a535d471-0ffd-4c6b-9543-838d9f199496
-            GHAPP_PERSONAL_PRIVATE_KEY=8d918f43-78e0-4aca-a1dd-2b566257bd5e
-            K8S_KUBECONFIG=04c93d80-9ae9-4269-a089-f471dc88e5a5
-            POSTGRES_URL=8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a
-            TRACE_API_SECRET=892d2e8c-8e73-4d55-abdd-df4f87198c01
-            MCP_JB_TOKEN_SHA256=sha256:219fd116-ffce-45e3-8f07-717b7bd3d536
-
       - name: Deploy to Scaleway
         working-directory: control-plane
         run: npm ci && npx serverless@3 deploy --stage=main
         env:
-          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.RISCV_RUNNER_SCW_SECRET_KEY }}
+          GHAPP_WEBHOOK_SECRET: ${{ secrets.RISCV_RUNNER_GHAPP_WEBHOOK_SECRET }}
+          GHAPP_ORG_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_ORG_PRIVATE_KEY }}
+          GHAPP_PERSONAL_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_PERSONAL_PRIVATE_KEY }}
+          POSTGRES_URL: ${{ secrets.RISCV_RUNNER_POSTGRES_URL }}
+          TRACE_API_SECRET: ${{ secrets.RISCV_RUNNER_TRACE_API_SECRET }}
+          K8S_KUBECONFIG: ${{ secrets.RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_APP }}
+          MCP_JB_TOKEN_SHA256: ${{ secrets.RISCV_RUNNER_PROD_MCP_JB_TOKEN_SHA256 }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -19,8 +20,9 @@ import (
 type Config struct {
 	internal.Config
 
-	KeyType     string
-	JBTokenHash []byte
+	KeyType string
+	// Several hashes are accepted at once during a rotation.
+	JBTokenHashes [][]byte
 	// JBHostKeys are authorized_keys lines without comment.
 	JBHostKeys  []string
 	JBHost      string
@@ -57,7 +59,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		PublicURL:      strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
 		MachineConfigs: internal.MCPMachineConfigs,
 	}
-	jbTokenHash := env.Required("MCP_JB_TOKEN_SHA256")
+	jbTokenHashes := env.RequiredLines("MCP_JB_TOKEN_SHA256")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -67,11 +69,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if err := validateKeyType(cfg.KeyType); err != nil {
 		return Config{}, fmt.Errorf("MCP_SSH_KEY_TYPE: %w", err)
 	}
-	h, err := hex.DecodeString(strings.TrimSpace(jbTokenHash))
-	if err != nil || len(h) != 32 {
-		return Config{}, fmt.Errorf("MCP_JB_TOKEN_SHA256: want 64 hex characters")
+	for _, line := range jbTokenHashes {
+		h, err := hex.DecodeString(line)
+		if err != nil || len(h) != 32 {
+			return Config{}, fmt.Errorf("MCP_JB_TOKEN_SHA256: want 64 hex characters per line")
+		}
+		cfg.JBTokenHashes = append(cfg.JBTokenHashes, h)
 	}
-	cfg.JBTokenHash = h
+	var err error
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {
 		return Config{}, fmt.Errorf("MCP_JB_HOST_KEYS: %w", err)
 	}
@@ -85,6 +90,17 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	cfg.RunnerImage = runnerImage
 	return cfg, nil
+}
+
+// acceptsJBToken compares against every hash, so timing does not reveal
+// which one matched.
+func (c Config) acceptsJBToken(tok string) bool {
+	h := hashToken(tok)
+	ok := 0
+	for _, want := range c.JBTokenHashes {
+		ok |= subtle.ConstantTimeCompare(h, want)
+	}
+	return ok == 1
 }
 
 // parseHostKeys accepts one authorized_keys line per key and normalises
