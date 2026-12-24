@@ -75,27 +75,39 @@ The `Dockerfile` produces four binaries on top of `gcr.io/distroless/base-debian
 
 ## Configuration
 
-`ghfe` and `scheduler` share the `CIConfig` struct (loaded by `internal.LoadCIConfigFromEnv`), which embeds the `Config` shared with `mcp`. Environment variables consumed at runtime:
+`ghfe` and `scheduler` share the `CIConfig` struct (loaded by `internal.LoadGHFEConfig` and `internal.LoadSchedulerConfig`), which embeds the `Config` shared with `mcp`. Each binary loads only what it uses. Environment variables consumed at startup:
 
 | Variable | Required | Purpose |
 |---|:-:|---|
 | `PROD` | yes | `true` selects the `prod` schema and `*-prod` image tags; otherwise `staging`/`*-staging` |
-| `PROD_URL`, `STAGING_URL` | yes (ghfe) | URLs of the prod/staging ghfe; used by the staging proxy |
-| `POSTGRES_URL` | yes | `postgresql://...?sslmode=require` |
-| `K8S_KUBECONFIG` | yes (scheduler) | Kubeconfig as a string |
-| `GHAPP_WEBHOOK_SECRET` | yes | Shared HMAC secret |
-| `GHAPP_ORG_PRIVATE_KEY` | yes | RSA private key for the org App (PEM) |
-| `GHAPP_PERSONAL_PRIVATE_KEY` | yes | RSA private key for the personal App (PEM) |
-| `TRACE_API_SECRET` | yes (ghfe) | Bearer token gating `/trace/*` |
+| `PROD_URL`, `STAGING_URL` | ghfe | URLs of the prod/staging ghfe; used by the staging proxy |
 | `LOGLEVEL` | no | `DEBUG`/`INFO`/`WARN`/`ERROR` (default `INFO`) |
+
+and these secrets:
+
+| Secret | Read by | Purpose |
+|---|:-:|---|
+| `POSTGRES_URL` | all | `postgresql://...?sslmode=require` |
+| `K8S_KUBECONFIG` | scheduler, mcp | Kubeconfig as a string |
+| `GHAPP_ORG_PRIVATE_KEY` | ghfe, scheduler | RSA private key for the org App (PEM) |
+| `GHAPP_PERSONAL_PRIVATE_KEY` | ghfe, scheduler | RSA private key for the personal App (PEM) |
+| `GHAPP_WEBHOOK_SECRET` | ghfe | Shared HMAC secret. Several values accepted |
+| `TRACE_API_SECRET` | ghfe | Bearer token gating `/trace/*`. Several values accepted |
+| `MCP_JB_TOKEN` | mcp | The jumpbox bearer token for `/jb/v1/lookup`. Several values accepted |
+
+A secret `X` comes from one of two places (`Env.Secret` in [`internal/constants.go`](internal/constants.go)):
+
+- The variable `X` itself, when set. This is for tests and local runs. A secret that accepts several values takes one per line.
+- Otherwise Scaleway Secret Manager: `X_SECRET_ID` holds the secret's ID, and the binary reads it at startup with the API key in `SECRET_MANAGER_API_KEY` (`SECRET_MANAGER_REGION` defaults to `fr-par`). It reads the newest enabled version, or every enabled version for a secret that accepts several values, so the old and the new value both work while one is being changed.
+
+Deployed containers use Secret Manager only: `SECRET_MANAGER_API_KEY` is the one secret they are given, and a binary that cannot read a secret exits. Values read from Secret Manager are trimmed of surrounding whitespace.
 
 Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`internal/ci.go`](internal/ci.go).
 
-`mcp` reads `PROD`, `POSTGRES_URL`, `K8S_KUBECONFIG` and `LOGLEVEL` as above (its tables live in the `mcp-prod`/`mcp-staging` schema), plus:
+`mcp` reads `PROD`, `LOGLEVEL` and its secrets as above (its tables live in the `mcp-prod`/`mcp-staging` schema), plus:
 
 | Variable | Required | Purpose |
 |---|:-:|---|
-| `MCP_JB_TOKEN_SHA256` | yes | Hex SHA-256 of the jumpbox bearer token for `/jb/v1/lookup` |
 | `MCP_JB_HOST_KEYS` | yes | Jumpbox host public keys, one `authorized_keys` line each; copied into agent `known_hosts` and the pod secret |
 | `MCP_PUBLIC_URL` | yes | Base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL` |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
@@ -110,7 +122,7 @@ The machine configs offered to agents are the `MCPMachineConfigs` table in [`int
 |---|:-:|---|
 | `JUMPBOX_HOST_KEYS_PEM` | yes | One or more OpenSSH PEM private keys, concatenated (any type; several during a key migration), shared by all stages. Their public halves go in `MCP_JB_HOST_KEYS` |
 | `JUMPBOX_<STAGE>_MCP_URL` | per stage | Base URL of that stage's `mcp` |
-| `JUMPBOX_<STAGE>_MCP_TOKEN` | per stage | `riscv_runner_jb_...` bearer token; its SHA-256 is that stage's `MCP_JB_TOKEN_SHA256` |
+| `JUMPBOX_<STAGE>_MCP_TOKEN` | per stage | `riscv_runner_jb_...` bearer token; that stage's `mcp` reads the same Secret Manager secret as `MCP_JB_TOKEN` |
 | `JUMPBOX_<STAGE>_LISTEN_ADDR` | no | Listen address (default `0.0.0.0:2022` for prod, `0.0.0.0:2222` for staging) |
 | `LOGLEVEL` | no | As above |
 
@@ -122,7 +134,9 @@ The machine configs offered to agents are the `MCPMachineConfigs` table in [`int
 
 ## Deploy
 
-Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes the images, runs `npx serverless deploy --stage=staging`, triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
+Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes the images, runs [`bin/deploy.sh staging`](bin/deploy.sh), triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
+
+`deploy.sh` mints a Scaleway API key for the stage's runtime IAM application, runs `npx serverless deploy` with it as the containers' `SECRET_MANAGER_API_KEY`, and deletes the keys of earlier deploys once every container is ready. A failed deploy keeps its key, since some containers may already use it; the next successful deploy removes it. See [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets).
 
 The Scaleway deployment spec is [`serverless.yml`](serverless.yml). The `scheduler` container is pinned to `minScale=1 maxScale=1` so the `LOCK TABLE workers` invariant is trivially preserved.
 
@@ -135,4 +149,5 @@ The workflow builds and tags the `jumpbox` image (`ghcr.io/riseproject-dev/riscv
 - [Architecture — Database Schema](https://riscv-runners.riseproject.dev/docs/architecture/database)
 - [Architecture — Installation Event Log](https://riscv-runners.riseproject.dev/docs/architecture/installation-events)
 - [Operations — Runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks)
+- [Operations — Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets)
 - [Operations — Cluster Provisioning](https://riscv-runners.riseproject.dev/docs/operations/cluster-provisioning)
