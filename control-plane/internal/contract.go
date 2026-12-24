@@ -211,6 +211,15 @@ var ErrDuplicatePodName = fmt.Errorf("duplicate pod name")
 // already has a pod by that name.
 var ErrPodExists = fmt.Errorf("pod already exists")
 
+// SecretStore reads secret values by ID. A secret keeps one enabled version,
+// except while it is being changed.
+type SecretStore interface {
+	// Latest returns the newest enabled version.
+	Latest(ctx context.Context, id string) (string, error)
+	// Enabled returns every enabled version, oldest first.
+	Enabled(ctx context.Context, id string) ([]string, error)
+}
+
 // GitHubClient is the GitHub App + REST surface of the CI workload.
 // Implementations must keep the 59-minute installation-token cache.
 type GitHubClient interface {

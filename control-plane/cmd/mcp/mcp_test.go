@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -536,12 +535,12 @@ func TestRenewedLease(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	hostKey := testHostKey(t)
 	env := map[string]string{
-		"POSTGRES_URL":        "postgres://x",
-		"K8S_KUBECONFIG":      "k",
-		"MCP_JB_TOKEN_SHA256": hex.EncodeToString(hashToken(jbToken)),
-		"MCP_JB_HOST_KEYS":    hostKey + " comment\n\n# old key\n",
-		"MCP_PUBLIC_URL":      "https://as.example/",
-		"PROD":                "true",
+		"POSTGRES_URL":     "postgres://x",
+		"K8S_KUBECONFIG":   "k",
+		"MCP_JB_TOKEN":     jbToken,
+		"MCP_JB_HOST_KEYS": hostKey + " comment\n\n# old key\n",
+		"MCP_PUBLIC_URL":   "https://as.example/",
+		"PROD":             "true",
 	}
 	cfg, err := LoadConfig(func(k string) string { return env[k] })
 	if err != nil {
@@ -567,18 +566,17 @@ func TestLoadConfig(t *testing.T) {
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
 
-	env["MCP_JB_TOKEN_SHA256"] = hex.EncodeToString(hashToken("old")) + "\n" + hex.EncodeToString(hashToken(jbToken)) + "\n"
+	env["MCP_JB_TOKEN"] = "old\n" + jbToken + "\n"
 	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil ||
 		!cfg.acceptsJBToken("old") || !cfg.acceptsJBToken(jbToken) || cfg.acceptsJBToken("other") {
-		t.Errorf("two token hashes: %v", err)
+		t.Errorf("two tokens: %v", err)
 	}
-	env["MCP_JB_TOKEN_SHA256"] = hex.EncodeToString(hashToken(jbToken))
+	env["MCP_JB_TOKEN"] = jbToken
 
 	for k, v := range map[string]string{
-		"MCP_SSH_KEY_TYPE":    "dsa",
-		"MCP_JB_TOKEN_SHA256": "abc",
-		"MCP_JB_HOST_KEYS":    "not a key",
-		"MCP_JB_ADDR":         "nohostport",
+		"MCP_SSH_KEY_TYPE": "dsa",
+		"MCP_JB_HOST_KEYS": "not a key",
+		"MCP_JB_ADDR":      "nohostport",
 	} {
 		bad := map[string]string{}
 		for kk, vv := range env {

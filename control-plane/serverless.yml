@@ -24,11 +24,23 @@ custom:
     container-tag: "staging"
     prod: "false"
     loglevel: "INFO"
+    kubeconfig-secret-id: "2aad52ac-1e47-43c5-b18d-72bf700e37d5" # rise-riscv-runner-kubeconfig-staging-gh-app
+    jb-token-secret-id: "f9996b47-e44c-44a5-a5b4-0a502bbb5d69" # rise-riscv-runner-jumpbox-staging-mcp-token
   main:
     namespace: rise-riscv-runner-app
     container-tag: "prod"
     prod: "true"
     loglevel: "INFO"
+    kubeconfig-secret-id: "04c93d80-9ae9-4269-a089-f471dc88e5a5" # rise-riscv-runner-kubeconfig-gh-app
+    jb-token-secret-id: "219fd116-ffce-45e3-8f07-717b7bd3d536" # rise-riscv-runner-jumpbox-prod-mcp-token
+  # Secret Manager IDs (not secret themselves) of the secrets both stages
+  # share. Each container reads the ones listed in its env at startup.
+  secret-ids:
+    ghapp-webhook-secret: "f1999934-97fe-4545-9564-e4cda3149627" # rise-riscv-runner-ghapp-webhook-secret
+    ghapp-org-private-key: "a535d471-0ffd-4c6b-9543-838d9f199496" # rise-riscv-runner-ghapp-org-private-key
+    ghapp-personal-private-key: "8d918f43-78e0-4aca-a1dd-2b566257bd5e" # rise-riscv-runner-ghapp-personal-private-key
+    postgres-url: "8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a" # rise-riscv-runner-postgres-url
+    trace-api-secret: "892d2e8c-8e73-4d55-abdd-df4f87198c01" # rise-riscv-runner-trace-api-secret
   # containers
   containers:
     ghfe:
@@ -39,18 +51,20 @@ custom:
       scalingOption:
         type: concurrentRequests
         threshold: 80
+      # The only secret a container is given: the API key minted by
+      # bin/deploy.sh, which it reads Secret Manager with.
       secret:
-        GHAPP_WEBHOOK_SECRET: ${env:GHAPP_WEBHOOK_SECRET}
-        GHAPP_ORG_PRIVATE_KEY: ${env:GHAPP_ORG_PRIVATE_KEY}
-        GHAPP_PERSONAL_PRIVATE_KEY: ${env:GHAPP_PERSONAL_PRIVATE_KEY}
-        K8S_KUBECONFIG: ${env:K8S_KUBECONFIG}
-        POSTGRES_URL: ${env:POSTGRES_URL}
-        TRACE_API_SECRET: ${env:TRACE_API_SECRET}
+        SECRET_MANAGER_API_KEY: ${env:RUNTIME_SCW_SECRET_KEY}
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
         PROD_URL: ${env:PROD_URL}
         STAGING_URL: ${env:STAGING_URL}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
+        GHAPP_WEBHOOK_SECRET_SECRET_ID: ${self:custom.secret-ids.ghapp-webhook-secret}
+        GHAPP_ORG_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.ghapp-org-private-key}
+        GHAPP_PERSONAL_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.ghapp-personal-private-key}
+        POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.postgres-url}
+        TRACE_API_SECRET_SECRET_ID: ${self:custom.secret-ids.trace-api-secret}
       # Health check configuration
       healthCheck:
         type: http
@@ -67,17 +81,14 @@ custom:
       minScale: 1
       maxScale: 1
       secret:
-        GHAPP_WEBHOOK_SECRET: ${env:GHAPP_WEBHOOK_SECRET}
-        GHAPP_ORG_PRIVATE_KEY: ${env:GHAPP_ORG_PRIVATE_KEY}
-        GHAPP_PERSONAL_PRIVATE_KEY: ${env:GHAPP_PERSONAL_PRIVATE_KEY}
-        K8S_KUBECONFIG: ${env:K8S_KUBECONFIG}
-        POSTGRES_URL: ${env:POSTGRES_URL}
-        TRACE_API_SECRET: ${env:TRACE_API_SECRET}
+        SECRET_MANAGER_API_KEY: ${env:RUNTIME_SCW_SECRET_KEY}
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
-        PROD_URL: ${env:PROD_URL}
-        STAGING_URL: ${env:STAGING_URL}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
+        GHAPP_ORG_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.ghapp-org-private-key}
+        GHAPP_PERSONAL_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.ghapp-personal-private-key}
+        K8S_KUBECONFIG_SECRET_ID: ${self:custom.${self:provider.stage}.kubeconfig-secret-id}
+        POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.postgres-url}
       # Health check configuration
       healthCheck:
         type: http
@@ -97,12 +108,13 @@ custom:
       minScale: 1
       maxScale: 1
       secret:
-        K8S_KUBECONFIG: ${env:K8S_KUBECONFIG}
-        POSTGRES_URL: ${env:POSTGRES_URL}
-        MCP_JB_TOKEN_SHA256: ${env:MCP_JB_TOKEN_SHA256}
+        SECRET_MANAGER_API_KEY: ${env:RUNTIME_SCW_SECRET_KEY}
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
+        K8S_KUBECONFIG_SECRET_ID: ${self:custom.${self:provider.stage}.kubeconfig-secret-id}
+        POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.postgres-url}
+        MCP_JB_TOKEN_SECRET_ID: ${self:custom.${self:provider.stage}.jb-token-secret-id}
         MCP_JB_HOST_KEYS: ${env:MCP_JB_HOST_KEYS}
         MCP_JB_ADDR: ${env:MCP_JB_ADDR}
         MCP_PUBLIC_URL: ${env:MCP_PUBLIC_URL}

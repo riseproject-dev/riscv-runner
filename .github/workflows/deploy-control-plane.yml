@@ -21,6 +21,7 @@ permissions:
   packages: write
 
 env:
+  SCW_DEFAULT_PROJECT_ID: 03a2e06e-e7c1-45a6-9f05-775d813c2e28
   PROD_URL: https://riseriscvrunnerappqdvknz9s-ghfe.functions.fnc.fr-par.scw.cloud
   STAGING_URL: https://riseriscvrunnerappst73ndwr0w-ghfe.functions.fnc.fr-par.scw.cloud
 
@@ -155,25 +156,21 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:staging \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
+      # The containers get no secret from GitHub: deploy.sh mints the API key
+      # they read Secret Manager with, and deletes the keys of earlier deploys.
       - name: Deploy to Scaleway
         working-directory: control-plane
-        run: npm ci && npx serverless deploy --stage=staging
+        run: ./bin/deploy.sh staging
         env:
           SCW_SECRET_KEY: ${{ secrets.RISCV_RUNNER_SCW_SECRET_KEY }}
-          GHAPP_WEBHOOK_SECRET: ${{ secrets.RISCV_RUNNER_GHAPP_WEBHOOK_SECRET }}
-          GHAPP_ORG_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_ORG_PRIVATE_KEY }}
-          GHAPP_PERSONAL_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_PERSONAL_PRIVATE_KEY }}
-          POSTGRES_URL: ${{ secrets.RISCV_RUNNER_POSTGRES_URL }}
-          TRACE_API_SECRET: ${{ secrets.RISCV_RUNNER_TRACE_API_SECRET }}
-          K8S_KUBECONFIG: ${{ secrets.RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_APP }}
-          MCP_JB_TOKEN_SHA256: ${{ secrets.RISCV_RUNNER_STAGING_MCP_JB_TOKEN_SHA256 }}
+          SCW_RUNTIME_APPLICATION_ID: ${{ vars.SCW_RUNTIME_APPLICATION_ID }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
 
       - name: Health check
         working-directory: control-plane
-        run: python3 ./bin/check-health.py
+        run: python3 ./bin/check-health.py --staging
 
       - name: Trigger sample workflow
         env:
@@ -234,18 +231,14 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:prod \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
+      # The containers get no secret from GitHub: deploy.sh mints the API key
+      # they read Secret Manager with, and deletes the keys of earlier deploys.
       - name: Deploy to Scaleway
         working-directory: control-plane
-        run: npm ci && npx serverless@3 deploy --stage=main
+        run: ./bin/deploy.sh main
         env:
           SCW_SECRET_KEY: ${{ secrets.RISCV_RUNNER_SCW_SECRET_KEY }}
-          GHAPP_WEBHOOK_SECRET: ${{ secrets.RISCV_RUNNER_GHAPP_WEBHOOK_SECRET }}
-          GHAPP_ORG_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_ORG_PRIVATE_KEY }}
-          GHAPP_PERSONAL_PRIVATE_KEY: ${{ secrets.RISCV_RUNNER_GHAPP_PERSONAL_PRIVATE_KEY }}
-          POSTGRES_URL: ${{ secrets.RISCV_RUNNER_POSTGRES_URL }}
-          TRACE_API_SECRET: ${{ secrets.RISCV_RUNNER_TRACE_API_SECRET }}
-          K8S_KUBECONFIG: ${{ secrets.RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_APP }}
-          MCP_JB_TOKEN_SHA256: ${{ secrets.RISCV_RUNNER_PROD_MCP_JB_TOKEN_SHA256 }}
+          SCW_RUNTIME_APPLICATION_ID: ${{ vars.SCW_RUNTIME_APPLICATION_ID }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}

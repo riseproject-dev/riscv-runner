@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -182,13 +181,15 @@ const DefaultMaxWorkers = 20
 func intPtr(v int) *int { return &v }
 
 // CIConfig is the CI workload configuration: the shared Config plus the
-// GitHub App and stage-derived CI settings.
+// GitHub App and stage-derived CI settings. ghfe and scheduler each load
+// only the secrets they use.
 type CIConfig struct {
 	Config
 
+	// ghfe only.
 	ProdURL    string
 	StagingURL string
-	// Several values are accepted at once during a rotation.
+	// Old and new values are both accepted while one is being changed.
 	TraceSecrets   []string
 	WebhookSecrets []string
 
@@ -201,20 +202,36 @@ type CIConfig struct {
 	ImageUbuntu26 string
 }
 
-// LoadCIConfig reads required env vars and derives stage-dependent values.
-// Returns an error listing every missing required variable; callers should
-// exit with status 2 on a load failure.
-func LoadCIConfig(getenv func(string) string) (CIConfig, error) {
+// LoadGHFEConfig reads the ghfe configuration. The error lists every missing
+// variable and unreadable secret; callers should exit with status 2.
+func LoadGHFEConfig(getenv func(string) string) (CIConfig, error) {
 	env := NewEnv(getenv)
 	cfg := CIConfig{
 		ProdURL:    env.Required("PROD_URL"),
 		StagingURL: env.Required("STAGING_URL"),
 	}
+	cfg.loadShared(env)
+	cfg.TraceSecrets = env.SecretValues("TRACE_API_SECRET")
+	cfg.WebhookSecrets = env.SecretValues("GHAPP_WEBHOOK_SECRET")
+	return cfg.finish(env)
+}
+
+// LoadSchedulerConfig reads the scheduler configuration, like LoadGHFEConfig.
+func LoadSchedulerConfig(getenv func(string) string) (CIConfig, error) {
+	env := NewEnv(getenv)
+	var cfg CIConfig
+	cfg.loadShared(env)
+	cfg.LoadKube(env)
+	return cfg.finish(env)
+}
+
+func (cfg *CIConfig) loadShared(env *Env) {
 	cfg.Config = LoadConfig(env)
-	cfg.TraceSecrets = env.RequiredLines("TRACE_API_SECRET")
-	cfg.WebhookSecrets = env.RequiredLines("GHAPP_WEBHOOK_SECRET")
-	cfg.GHAppOrgKey = env.Required("GHAPP_ORG_PRIVATE_KEY")
-	cfg.GHAppPersonalKey = env.Required("GHAPP_PERSONAL_PRIVATE_KEY")
+	cfg.GHAppOrgKey = env.Secret("GHAPP_ORG_PRIVATE_KEY")
+	cfg.GHAppPersonalKey = env.Secret("GHAPP_PERSONAL_PRIVATE_KEY")
+}
+
+func (cfg CIConfig) finish(env *Env) (CIConfig, error) {
 	if err := env.Err(); err != nil {
 		return CIConfig{}, err
 	}
@@ -233,9 +250,6 @@ func (cfg *CIConfig) ApplyStage() {
 	cfg.ImageUbuntu24 = fmt.Sprintf("%s/ci/ubuntu-24.04:%s", RunnerRegistry, cfg.Stage())
 	cfg.ImageUbuntu26 = fmt.Sprintf("%s/ci/ubuntu-26.04:%s", RunnerRegistry, cfg.Stage())
 }
-
-// LoadCIConfigFromEnv is the production entry point; tests pass their own getenv.
-func LoadCIConfigFromEnv() (CIConfig, error) { return LoadCIConfig(os.Getenv) }
 
 // EntityType matches the SQL TEXT column on jobs / workers / installation_events.
 type EntityType string

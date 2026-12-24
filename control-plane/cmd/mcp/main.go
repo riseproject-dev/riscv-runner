@@ -91,7 +91,7 @@ func main() {
 	go app.runReaper(ctx)
 
 	slog.Info("Starting server", "addr", srv.Addr, "key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(),
-		"image", cfg.RunnerImage, "schema", internal.MCPSchema(cfg.PostgresSchema))
+		"jb_tokens", len(cfg.JBTokenHashes), "image", cfg.RunnerImage, "schema", internal.MCPSchema(cfg.PostgresSchema))
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("server error", "err", err)
 		os.Exit(1)
