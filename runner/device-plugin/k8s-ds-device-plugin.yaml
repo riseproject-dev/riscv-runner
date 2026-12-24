@@ -59,6 +59,11 @@ spec:
           image: ghcr.io/riseproject-dev/riscv-runner/ci/ubuntu-24.04:${TAG}
           imagePullPolicy: Always
           command: ["true"]
+        # Pulled after ci/ubuntu-24.04 so only the thin MCP layers download.
+        - name: mcp-ubuntu-2404-image-cache
+          image: ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:${TAG}
+          imagePullPolicy: Always
+          command: ["true"]
         # TODO: Enable 26.04 on machines; running out of disk space for now
         # - name: ci-ubuntu-2604-image-cache
         #   image: ghcr.io/riseproject-dev/riscv-runner/ci/ubuntu-26.04:${TAG}

@@ -39,6 +39,39 @@ jobs:
           # Whether we want to push the images or just make sure they build
           echo "push-images=${{ github.event_name != 'pull_request' || github.repository == github.event.pull_request.head.repo.full_name }}" >> $GITHUB_OUTPUT
 
+  test-mcp:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runner/images/mcp/entrypoint
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: runner/images/mcp/entrypoint/go.mod
+          cache-dependency-path: runner/images/mcp/entrypoint/go.sum
+
+      # Lets TestRunWithRealSSHD run instead of skipping.
+      - name: Install OpenSSH server
+        run: sudo apt-get install -y --no-install-recommends openssh-server
+
+      - name: go vet
+        run: go vet ./...
+      - name: gofmt check
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "::error::gofmt diff:"
+            echo "$out"
+            exit 1
+          fi
+      - name: go test
+        run: go test -race ./...
+
+  # The CI and MCP images of a release are built in one bake invocation so
+  # they share the base layers, and a node holding one pulls little for the other.
   build-images:
     strategy:
       matrix:
@@ -46,7 +79,7 @@ jobs:
         os-version: ["24.04", "26.04"]
       fail-fast: false
     runs-on: ubuntu-latest
-    needs: [setup]
+    needs: [setup, test-mcp]
     permissions:
       packages: write
     steps:
@@ -75,7 +108,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
 
-      - name: Build ${{ matrix.os }}-${{ matrix.os-version }} runner image
+      - name: Build ${{ matrix.os }}-${{ matrix.os-version }} runner images
         uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         env:
           SOURCE_DATE_EPOCH: 0 # No timestamps in layers
@@ -86,6 +119,7 @@ jobs:
             ${{ steps.meta.outputs.bake-file-labels }}
           targets: |
             ci-ubuntu
+            mcp-ubuntu
           vars: |
             REGISTRY=ghcr.io/${{ github.repository }}
             TAG=sha-${{ github.sha }}
@@ -410,16 +444,35 @@ jobs:
             -t ghcr.io/${{ github.repository }}/ci/ubuntu-26.04:staging \
             ghcr.io/${{ github.repository }}/ci/ubuntu-26.04:sha-${{ github.sha }}
 
+      - name: Tag mcp/ubuntu-24.04 image for staging
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp/ubuntu-24.04:staging \
+            ghcr.io/${{ github.repository }}/mcp/ubuntu-24.04:sha-${{ github.sha }}
+
+      - name: Tag mcp/ubuntu-26.04 image for staging
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp/ubuntu-26.04:staging \
+            ghcr.io/${{ github.repository }}/mcp/ubuntu-26.04:sha-${{ github.sha }}
+
       - name: Tag device-plugin image for staging
         run: >-
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}/device-plugin:staging \
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
+      - name: Fetch secrets from Scaleway Secret Manager
+        uses: ./.github/actions/scw-secrets
+        with:
+          scw-secret-key: ${{ secrets.SCW_SECRET_KEY }}
+          secrets: |
+            K8S_KUBECONFIG=a37829b7-3482-4615-86a2-745c8d740aab
+
       - name: Set up kubeconfig
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
+          printf '%s\n' "$K8S_KUBECONFIG" > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
@@ -484,16 +537,35 @@ jobs:
             -t ghcr.io/${{ github.repository }}/ci/ubuntu-26.04:prod \
             ghcr.io/${{ github.repository }}/ci/ubuntu-26.04:sha-${{ github.sha }}
 
+      - name: Tag mcp/ubuntu-24.04 image for prod
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp/ubuntu-24.04:prod \
+            ghcr.io/${{ github.repository }}/mcp/ubuntu-24.04:sha-${{ github.sha }}
+
+      - name: Tag mcp/ubuntu-26.04 image for prod
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp/ubuntu-26.04:prod \
+            ghcr.io/${{ github.repository }}/mcp/ubuntu-26.04:sha-${{ github.sha }}
+
       - name: Tag device-plugin image for prod
         run: >-
           docker buildx imagetools create \
             -t ghcr.io/${{ github.repository }}/device-plugin:prod \
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
+      - name: Fetch secrets from Scaleway Secret Manager
+        uses: ./.github/actions/scw-secrets
+        with:
+          scw-secret-key: ${{ secrets.SCW_SECRET_KEY }}
+          secrets: |
+            K8S_KUBECONFIG=a37829b7-3482-4615-86a2-745c8d740aab
+
       - name: Set up kubeconfig
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
+          printf '%s\n' "$K8S_KUBECONFIG" > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet

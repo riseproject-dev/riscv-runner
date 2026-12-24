@@ -12,9 +12,9 @@ import (
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal/testutil"
 )
 
-func newTraceApp() (*App, *testutil.FakeDB) {
-	db := testutil.NewFakeDB()
-	cfg := internal.Config{TraceSecret: "trace-secret"}
+func newTraceApp() (*App, *testutil.FakeCIDB) {
+	db := testutil.NewFakeCIDB()
+	cfg := internal.CIConfig{TraceSecret: "trace-secret"}
 	return &App{Config: cfg, DB: db, GH: &testutil.FakeGH{}}, db
 }
 

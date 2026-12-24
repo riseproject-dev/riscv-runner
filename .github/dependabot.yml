@@ -45,9 +45,17 @@ updates:
     patterns: ["*"]
     multi-ecosystem-group: "control-plane"
 
-  # runner/images is left out: its only base image is FROM ubuntu:${OS_VERSION},
-  # and Dependabot cannot parse a tag coming from an ARG. The remaining versions
-  # live in docker-bake.hcl, maintained by update-images-versions-map.yml.
+  # runner/images Dockerfiles are left out: their base images take tags from
+  # ARGs, which Dependabot cannot parse. The remaining versions live in
+  # docker-bake.hcl, maintained by update-images-versions-map.yml.
+  - package-ecosystem: "gomod"
+    directory: "/runner/images/mcp/entrypoint"
+    schedule:
+      interval: "weekly"
+      day: "tuesday"
+    groups:
+      mcp-entrypoint:
+        patterns: ["*"]
   - package-ecosystem: "gomod"
     directory: "/runner/device-plugin"
     patterns: ["*"]

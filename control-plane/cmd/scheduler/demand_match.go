@@ -4,12 +4,10 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/big"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
@@ -210,8 +208,7 @@ func (a *App) reserveRunnerName(ctx context.Context, j internal.Job, labels []st
 		repoPtr = &repoFullName
 	}
 	for i := 0; i < 5; i++ {
-		suffix := randSuffix(9)
-		candidate := a.Config.RunnerPrefix + suffix
+		candidate := a.Config.NewPodName(internal.WorkloadCI)
 		w := internal.Worker{
 			PodName:        candidate,
 			Provider:       j.Provider,
@@ -270,7 +267,16 @@ func (a *App) provisionRunner(ctx context.Context, j internal.Job, runnerName st
 		panic("unhandled EntityType: " + string(e.Type))
 	}
 	slog.Debug("Created JIT runner config", "entity", e, "runner_name", runnerName)
-	return a.K8s.ProvisionRunner(ctx, jitConfig, runnerName, j.K8sImage, j.Selector(), e)
+	return a.K8s.ProvisionCIRunner(ctx, internal.CIRunnerSpec{
+		RunnerSpec: internal.RunnerSpec{
+			Name:       runnerName,
+			Image:      j.K8sImage,
+			PullPolicy: internal.PullPolicyFor(j.K8sImage, a.Config.ImageUbuntu24),
+			Selector:   j.Selector(),
+		},
+		JITConfig: jitConfig,
+		Entity:    e,
+	})
 }
 
 func parseLabels(raw json.RawMessage) []string {
@@ -282,16 +288,4 @@ func parseLabels(raw json.RawMessage) []string {
 		return nil
 	}
 	return out
-}
-
-// randSuffix returns a cryptographically-random [a-z0-9] string of length n.
-func randSuffix(n int) string {
-	const suffixAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	out := make([]byte, n)
-	max := big.NewInt(int64(len(suffixAlphabet)))
-	for i := range out {
-		x, _ := rand.Int(rand.Reader, max)
-		out[i] = suffixAlphabet[x.Int64()]
-	}
-	return string(out)
 }

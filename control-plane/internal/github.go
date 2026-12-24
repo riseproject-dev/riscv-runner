@@ -86,13 +86,13 @@ type ghCacheEntry struct {
 	notBefore time.Time // storedAt + X-Poll-Interval; skip the network until then
 }
 
-// NewGHClient wires a GHClient from a Config.
-func NewGHClient(cfg Config) (*GHClient, error) {
-	orgKey, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(cfg.GHAppOrgKey))
+// NewGHClient wires a GHClient from the org and personal App private keys (PEM).
+func NewGHClient(ghAppOrgKey, ghAppPersonalKey string) (*GHClient, error) {
+	orgKey, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(ghAppOrgKey))
 	if err != nil {
 		return nil, fmt.Errorf("parse GHAPP_ORG_PRIVATE_KEY: %w", err)
 	}
-	persKey, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(cfg.GHAppPersonalKey))
+	persKey, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(ghAppPersonalKey))
 	if err != nil {
 		return nil, fmt.Errorf("parse GHAPP_PERSONAL_PRIVATE_KEY: %w", err)
 	}

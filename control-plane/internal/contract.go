@@ -4,261 +4,18 @@ package internal
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 )
 
-// EntityType matches the SQL TEXT column on jobs / workers / installation_events.
-type EntityType string
+type PullPolicy string
 
 const (
-	EntityOrganization EntityType = "Organization"
-	EntityUser         EntityType = "User"
+	// PullAlways means that kubelet always attempts to pull the latest image. Container will fail If the pull fails.
+	PullAlways PullPolicy = "Always"
+	// PullIfNotPresent means that kubelet pulls if the image isn't present on disk. Container will fail if the image isn't present and the pull fails.
+	PullIfNotPresent PullPolicy = "IfNotPresent"
 )
-
-func ParseEntityType(s string) (EntityType, error) {
-	switch s {
-	case "Organization":
-		return EntityOrganization, nil
-	case "User":
-		return EntityUser, nil
-	default:
-		return "", fmt.Errorf("unsupported entity type: %q", s)
-	}
-}
-
-// Entity identifies a GitHub org or user. Jobs / workers / installation_events
-// all hang off this trio; pass it together so log lines, auth context, and DB
-// rows stay in sync.
-type Entity struct {
-	Type EntityType
-	Name string
-	ID   int64
-}
-
-// LogValue makes Entity an slog.LogValuer. Pass it as a single attr and the
-// text handler emits entity.type / entity.name / entity.id (in that order).
-func (e Entity) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.String("type", string(e.Type)),
-		slog.String("name", e.Name),
-		slog.Int64("id", e.ID),
-	)
-}
-
-// WebhookOutcome is stored verbatim in installation_events.outcome.
-type WebhookOutcome string
-
-const (
-	OutcomeOK                 WebhookOutcome = "ok"
-	OutcomeJobStored          WebhookOutcome = "job_stored"
-	OutcomeJobAlreadyExists   WebhookOutcome = "job_already_exists"
-	OutcomeJobMarkedRunning   WebhookOutcome = "job_marked_running"
-	OutcomeJobMarkedCompleted WebhookOutcome = "job_marked_completed"
-	OutcomeJobNotFound        WebhookOutcome = "job_not_found"
-	OutcomeIgnoredAction      WebhookOutcome = "ignored_action"
-	OutcomeIgnoredNoLabel     WebhookOutcome = "ignored_no_label"
-	OutcomeIgnoredEvent       WebhookOutcome = "ignored_event"
-	OutcomeBannedEntity       WebhookOutcome = "banned_entity"
-	OutcomeProxiedToStaging   WebhookOutcome = "proxied_to_staging"
-	OutcomeAuth404            WebhookOutcome = "auth_404"
-	OutcomeAuthOtherError     WebhookOutcome = "auth_other_error"
-)
-
-// FailureReason describes why a worker entered the failed state.
-type FailureReason string
-
-const (
-	ReasonPodAllocationFailure  FailureReason = "pod_allocation_failure"
-	ReasonPodFailed             FailureReason = "pod_failed"
-	ReasonPodStuckPending       FailureReason = "pod_stuck_pending"
-	ReasonRunnerNeverRegistered FailureReason = "runner_never_registered"
-	ReasonRunnerIdle            FailureReason = "runner_idle"
-	ReasonNodeUnreachable       FailureReason = "node_unreachable"
-	ReasonRateLimited           FailureReason = "rate_limited"
-)
-
-// Job is one row of the jobs table.
-type Job struct {
-	JobID          int64           `db:"job_id" json:"job_id"`
-	JobName        *string         `db:"job_name" json:"job_name,omitempty"`
-	JobConclusion  *string         `db:"job_conclusion" json:"job_conclusion,omitempty"`
-	JobCreatedAt   *time.Time      `db:"job_created_at" json:"job_created_at,omitempty"`
-	JobStartedAt   *time.Time      `db:"job_started_at" json:"job_started_at,omitempty"`
-	JobCompletedAt *time.Time      `db:"job_completed_at" json:"job_completed_at,omitempty"`
-	Status         string          `db:"status" json:"status"`
-	FailureInfo    json.RawMessage `db:"failure_info" json:"failure_info,omitempty"`
-	Provider       string          `db:"provider" json:"provider"`
-	EntityID       int64           `db:"entity_id" json:"entity_id"`
-	EntityName     string          `db:"entity_name" json:"entity_name"`
-	EntityType     string          `db:"entity_type" json:"entity_type"`
-	RepoFullName   string          `db:"repo_full_name" json:"repo_full_name"`
-	InstallationID int64           `db:"installation_id" json:"installation_id"`
-	JobLabels      json.RawMessage `db:"job_labels" json:"job_labels"`
-	K8sSelector    NodeSelector    `db:"k8s_selector" json:"k8s_selector"`
-	K8sImage       string          `db:"k8s_image" json:"k8s_image"`
-	K8sPod         *string         `db:"k8s_pod" json:"k8s_pod,omitempty"`
-	HTMLURL        *string         `db:"html_url" json:"html_url,omitempty"`
-	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
-	UpdatedAt      time.Time       `db:"updated_at" json:"updated_at"`
-}
-
-// WeeklyEntityUsage is one row of the weekly per-entity job-duration report.
-type WeeklyEntityUsage struct {
-	Week                 time.Time `db:"week" json:"week"`
-	EntityName           string    `db:"entity_name" json:"entity_name"`
-	TotalDurationMinutes int64     `db:"total_duration_minutes" json:"total_duration_minutes"`
-	JobCount             int64     `db:"job_count" json:"job_count"`
-}
-
-// Entity bundles the three identifying fields. Keep the flat DB columns for
-// the SQL roundtrip and JSON shape UI consumers depend on (invariant 1055cc8).
-func (j Job) Entity() Entity {
-	return Entity{Type: EntityType(j.EntityType), Name: j.EntityName, ID: j.EntityID}
-}
-
-// Selector returns the node labels this job must be placed on.
-func (j Job) Selector() NodeSelector { return j.K8sSelector }
-
-// LogValue groups the identifying GitHub-side facts so callers log `"job", j`
-// once instead of repeating id/name/conclusion attrs at every call site.
-func (j Job) LogValue() slog.Value {
-	attrs := []slog.Attr{slog.Int64("id", j.JobID)}
-	if j.JobName != nil && *j.JobName != "" {
-		attrs = append(attrs, slog.String("name", *j.JobName))
-	}
-	if j.JobConclusion != nil && *j.JobConclusion != "" {
-		attrs = append(attrs, slog.String("conclusion", *j.JobConclusion))
-	}
-	return slog.GroupValue(attrs...)
-}
-
-// Worker is one row of the workers table.
-type Worker struct {
-	PodName        string          `db:"pod_name" json:"pod_name"`
-	Provider       string          `db:"provider" json:"provider"`
-	EntityID       int64           `db:"entity_id" json:"entity_id"`
-	EntityName     string          `db:"entity_name" json:"entity_name"`
-	EntityType     string          `db:"entity_type" json:"entity_type"`
-	InstallationID int64           `db:"installation_id" json:"installation_id"`
-	RepoFullName   *string         `db:"repo_full_name" json:"repo_full_name,omitempty"`
-	JobLabels      json.RawMessage `db:"job_labels" json:"job_labels"`
-	K8sSelector    NodeSelector    `db:"k8s_selector" json:"k8s_selector"`
-	K8sImage       string          `db:"k8s_image" json:"k8s_image"`
-	K8sNode        *string         `db:"k8s_node" json:"k8s_node,omitempty"`
-	Status         string          `db:"status" json:"status"`
-	FailureInfo    json.RawMessage `db:"failure_info" json:"failure_info,omitempty"`
-	CreatedAt      time.Time       `db:"created_at" json:"created_at"`
-	RunningAt      *time.Time      `db:"running_at" json:"running_at,omitempty"`
-	CompletedAt    *time.Time      `db:"completed_at" json:"completed_at,omitempty"`
-	UpdatedAt      time.Time       `db:"updated_at" json:"updated_at"`
-}
-
-func (w Worker) Entity() Entity {
-	return Entity{Type: EntityType(w.EntityType), Name: w.EntityName, ID: w.EntityID}
-}
-
-// Selector returns the node labels this worker's pod was placed on.
-func (w Worker) Selector() NodeSelector { return w.K8sSelector }
-
-// InstallationEvent is one row of installation_events (read shape).
-type InstallationEvent struct {
-	ID             int64           `db:"id" json:"id"`
-	Source         string          `db:"source" json:"source"`
-	Event          string          `db:"event" json:"event"`
-	Outcome        string          `db:"outcome" json:"outcome"`
-	InstallationID *int64          `db:"installation_id" json:"installation_id,omitempty"`
-	AppID          *int64          `db:"app_id" json:"app_id,omitempty"`
-	EntityType     *string         `db:"entity_type" json:"entity_type,omitempty"`
-	EntityID       *int64          `db:"entity_id" json:"entity_id,omitempty"`
-	EntityName     *string         `db:"entity_name" json:"entity_name,omitempty"`
-	ReceivedAt     time.Time       `db:"received_at" json:"received_at"`
-	JobID          *string         `db:"job_id" json:"job_id,omitempty"`
-	RepoFullName   *string         `db:"repo_full_name" json:"repo_full_name,omitempty"`
-	Payload        json.RawMessage `db:"payload" json:"-"`
-}
-
-// FailureInfo is the sealed interface implemented by FailureInfoV1 and
-// FailureInfoV2. Two on-disk schemas coexist for workers.failure_info /
-// jobs.failure_info, and which one is correct depends on the failure
-// mode:
-//
-//   - FailureInfoV1 (non-pod failures): {"version":1,"message":"..."} --
-//     a free-form human message with no structured fields. Used by the
-//     scheduler when the failure isn't a k8s pod outcome (installation
-//     404, job missing on GitHub, run completed with a queued job, ...).
-//   - FailureInfoV2 (pod failures): {"version":2, "reason":<enum>,
-//     "pod_reason":..., "pod_message":..., "containers":..., "events":...}
-//     populated from CollectPodFailureInfo. Reason is a typed enum value
-//     (ReasonPodFailed, ReasonPodStuckPending, ...).
-//
-// DB.Mark{Job,Worker}Failed accept the interface so a caller can pass
-// either variant; the on-disk shape is determined by the concrete type.
-// Renderers must look at "version" in the parsed JSON first and pick
-// the right branch.
-type FailureInfo interface {
-	isFailureInfo()
-}
-
-// FailureInfoV1 is the non-pod failure shape: a free-form message and
-// nothing else. Marshals as {"version":1, "message":"..."}.
-type FailureInfoV1 struct {
-	Message string
-}
-
-// FailureInfoV2 is the structured pod-failure shape produced by
-// CollectPodFailureInfo. Marshals as {"version":2, "reason":..., ...}.
-type FailureInfoV2 struct {
-	Reason       FailureReason
-	PodReason    string
-	PodMessage   string
-	Containers   map[string]ContainerInfo
-	Events       []EventInfo
-	CollectError string
-}
-
-func (FailureInfoV1) isFailureInfo() {}
-func (FailureInfoV2) isFailureInfo() {}
-
-func (f FailureInfoV1) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		Version int    `json:"version"`
-		Message string `json:"message,omitempty"`
-	}{1, f.Message})
-}
-
-func (f FailureInfoV2) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		Version      int                      `json:"version"`
-		Reason       FailureReason            `json:"reason"`
-		PodReason    string                   `json:"pod_reason,omitempty"`
-		PodMessage   string                   `json:"pod_message,omitempty"`
-		Containers   map[string]ContainerInfo `json:"containers,omitempty"`
-		Events       []EventInfo              `json:"events,omitempty"`
-		CollectError string                   `json:"collect_error,omitempty"`
-	}{2, f.Reason, f.PodReason, f.PodMessage, f.Containers, f.Events, f.CollectError})
-}
-
-// ContainerInfo holds termination details + optional logs for one container.
-type ContainerInfo struct {
-	ExitCode *int32 `json:"exit_code"`
-	Reason   string `json:"reason"`
-	Message  string `json:"message"`
-	Logs     string `json:"logs,omitempty"`
-}
-
-// EventInfo captures one Kubernetes pod event.
-type EventInfo struct {
-	Type      string `json:"type"`
-	Reason    string `json:"reason"`
-	Message   string `json:"message"`
-	Count     int32  `json:"count"`
-	FirstSeen string `json:"first_seen,omitempty"`
-	LastSeen  string `json:"last_seen,omitempty"`
-}
 
 // Node is the subset of K8s node state we consume.
 type Node struct {
@@ -289,6 +46,7 @@ func (n Node) IsUnreachable() bool {
 // so callers don't have to depend on client-go types.
 type Pod struct {
 	Name            string
+	Workload        string // riseproject.dev/workload label: WorkloadCI, WorkloadMCP or "" for older CI pods
 	Phase           string // Pending, Running, Succeeded, Failed
 	NodeName        string
 	Message         string
@@ -355,64 +113,11 @@ type PodEvent struct {
 	LastSeen  *time.Time
 }
 
-// GHRunner is the GitHub Actions runner registration row.
-type GHRunner struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"` // online, offline, ...
-	Busy   bool   `json:"busy"`
-}
-
-// GHJob is the subset of the GitHub job-info response we use.
-type GHJob struct {
-	ID          int64      `json:"id"`
-	Name        string     `json:"name"`
-	Status      string     `json:"status"`     // queued, in_progress, completed
-	Conclusion  *string    `json:"conclusion"` // null, success, failure, cancelled, ...
-	RunnerName  string     `json:"runner_name"`
-	RunID       int64      `json:"run_id"`
-	CreatedAt   *time.Time `json:"created_at,omitempty"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
-}
-
-// LogValue groups the identifying GitHub-side facts so callers log `"job", j`
-// once instead of repeating id/name/conclusion attrs at every call site.
-func (j GHJob) LogValue() slog.Value {
-	attrs := []slog.Attr{slog.Int64("id", j.ID), slog.String("name", j.Name)}
-	if j.Conclusion != nil && *j.Conclusion != "" {
-		attrs = append(attrs, slog.String("conclusion", *j.Conclusion))
-	}
-	return slog.GroupValue(attrs...)
-}
-
-// GHRun is the subset of the GitHub workflow-run response we use.
-// A run can finish (status=completed, conclusion!=null) while one of
-// its jobs stays stuck in status=queued forever — that's the case the
-// scheduler reconciles against.
-type GHRun struct {
-	Status     string  `json:"status"`
-	Conclusion *string `json:"conclusion"`
-}
-
-// Installation is the parsed shape of GET /app/installations/{id}.
-type Installation struct {
-	ID      int64           `json:"id"`
-	Account InstallAccount  `json:"account"`
-	Raw     json.RawMessage `json:"-"`
-}
-
-type InstallAccount struct {
-	Login string `json:"login"`
-	Type  string `json:"type"`
-	ID    int64  `json:"id"`
-}
-
 // --- Client interfaces ---
-// cmd/ghfe and cmd/scheduler take these by interface so tests can fake them.
+// Every cmd/* takes these by interface so tests can fake them.
 
-// DB is the persistence surface used by ghfe and scheduler.
-type DB interface {
+// CIDB is the persistence surface of the CI workload (ghfe and scheduler).
+type CIDB interface {
 	// Lifecycle
 	Close()
 	WaitForJob(ctx context.Context, timeout time.Duration) error
@@ -459,10 +164,54 @@ type DB interface {
 	WithWorkerLock(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
-// ErrDuplicatePodName is returned by AddWorker when the pod_name PK collides.
+// MCPDB is the persistence surface of the MCP workload, on the
+// mcp-{prod,staging} schema.
+type MCPDB interface {
+	Close()
+
+	GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error)
+	CountActiveMachines(ctx context.Context, tokenID string) (int, error)
+
+	// InsertMachine reserves m.PodName. Returns ErrDuplicatePodName when the
+	// name is taken by either workload, ErrQuotaExceeded when the token is
+	// at max_machines (checked under a lock on the token row).
+	InsertMachine(ctx context.Context, m MCPMachine) error
+
+	GetMachine(ctx context.Context, podName string) (MCPMachine, bool, error)
+	GetMachineByPodTokenHash(ctx context.Context, hash []byte) (MCPMachine, bool, error)
+	ListActiveMachines(ctx context.Context, tokenID string) ([]MCPMachine, error)
+	ListActivePodNames(ctx context.Context) (map[string]bool, error)
+
+	// RenewLease moves lease_deadline to max(lease_deadline, min(until,
+	// hard_deadline)) on an active machine; touchTunnel also sets
+	// tunnel_seen_at = now. Returns ErrMachineNotActive otherwise.
+	RenewLease(ctx context.Context, podName string, until time.Time, touchTunnel bool, now time.Time) (MCPMachine, error)
+	// MarkReady moves provisioning to ready (first call only) and sets
+	// tunnel_seen_at. Returns ErrMachineNotActive on an ended machine.
+	MarkReady(ctx context.Context, podName string, now time.Time) (MCPMachine, error)
+	// FinishMachine moves an active machine to status/reason. Returns
+	// ErrMachineNotActive when it had already ended.
+	FinishMachine(ctx context.Context, podName string, status MCPMachineStatus, reason MCPFinishReason, now time.Time) (MCPMachine, error)
+	SetMachineNode(ctx context.Context, podName, node string) error
+
+	// LookupKeys returns the bindings of the fingerprints that belong to an
+	// active machine. Unknown and ended fingerprints are absent.
+	LookupKeys(ctx context.Context, fingerprints []string) (map[string]MCPKeyBinding, error)
+
+	// WithClaimedMachines locks the active rows no other transaction holds
+	// (FOR UPDATE SKIP LOCKED) and runs fn inside that transaction.
+	WithClaimedMachines(ctx context.Context, fn func(ctx context.Context, machines []MCPMachine) error) error
+}
+
+// ErrDuplicatePodName is returned when a pod name is already reserved by
+// either workload (CIDB.AddWorker, MCPDB.InsertMachine).
 var ErrDuplicatePodName = fmt.Errorf("duplicate pod name")
 
-// GitHubClient is the GitHub App + REST surface used by ghfe and scheduler.
+// ErrPodExists is returned by the Provision*Runner methods when Kubernetes
+// already has a pod by that name.
+var ErrPodExists = fmt.Errorf("pod already exists")
+
+// GitHubClient is the GitHub App + REST surface of the CI workload.
 // Implementations must keep the 59-minute installation-token cache.
 type GitHubClient interface {
 	AuthenticateApp(ctx context.Context, installationID, appID int64) (string, error)
@@ -481,24 +230,13 @@ type GitHubClient interface {
 	GetRunInfo(ctx context.Context, token, repoFullName string, runID int64) (GHRun, error)
 }
 
-// GitHubAPIError carries the HTTP status code so callers can distinguish 404.
-type GitHubAPIError struct {
-	StatusCode int
-	Message    string
-}
-
-func (e *GitHubAPIError) Error() string { return e.Message }
-
-// IsRateLimited reports whether err is a GitHub rate-limit / secondary-limit
-// rejection. GitHub answers primary limits with 403 and secondary limits with
-// 403 or 429; both mean "back off this entity" (invariant: the token is scoped
-// per installation, so one entity's limit says nothing about the others).
-func IsRateLimited(err error) bool {
-	var apiErr *GitHubAPIError
-	if !errors.As(err, &apiErr) {
-		return false
-	}
-	return apiErr.StatusCode == 429 || apiErr.StatusCode == 403
+// RunnerSpec is the part of a runner pod both workloads specify. The rest of
+// the shape is fixed by the shared pod builder.
+type RunnerSpec struct {
+	Name       string
+	Image      string
+	PullPolicy PullPolicy
+	Selector   NodeSelector
 }
 
 // Capacity is the AvailableSlots breakdown so callers can log every number
@@ -510,9 +248,11 @@ type Capacity struct {
 	ActiveByEntity map[int64]int // active runner pods keyed by entity ID
 }
 
-// KubeClient is the Kubernetes surface used by the scheduler.
+// KubeClient is the Kubernetes surface shared by the CI scheduler and the MCP
+// allocation service. ListPods returns both workloads; filter on Pod.Workload.
 type KubeClient interface {
-	ProvisionRunner(ctx context.Context, jitConfig, runnerName, image string, sel NodeSelector, entity Entity) error
+	ProvisionCIRunner(ctx context.Context, spec CIRunnerSpec) error
+	ProvisionMCPRunner(ctx context.Context, spec MCPRunnerSpec) error
 	ListPods(ctx context.Context) ([]Pod, error)
 	ListNodes(ctx context.Context) ([]Node, error)
 	GetPodEvents(ctx context.Context, podName string) ([]PodEvent, error)
@@ -522,29 +262,4 @@ type KubeClient interface {
 	KillPod(ctx context.Context, podName string) error
 	AvailableSlots(ctx context.Context, sel NodeSelector) (Capacity, error)
 	CollectPodFailureInfo(ctx context.Context, pod Pod, reason FailureReason) FailureInfoV2
-}
-
-// --- helpers shared between cmd/* ---
-
-// SortedJSON returns labels as a JSONB-compatible string with stable sort.
-// Used for jobs.job_labels / workers.job_labels write/match paths.
-func SortedJSON(labels []string) string {
-	sorted := append([]string{}, labels...)
-	// simple sort; lengths are tiny (typically <5)
-	for i := 1; i < len(sorted); i++ {
-		for j := i; j > 0 && sorted[j-1] > sorted[j]; j-- {
-			sorted[j-1], sorted[j] = sorted[j], sorted[j-1]
-		}
-	}
-	b, _ := json.Marshal(sorted)
-	return string(b)
-}
-
-// AgeSeconds returns seconds since t. nil → +Inf so timeout comparisons
-// treat "never set" as stale.
-func AgeSeconds(t *time.Time) float64 {
-	if t == nil {
-		return 1e308
-	}
-	return time.Since(*t).Seconds()
 }

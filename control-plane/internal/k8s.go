@@ -4,6 +4,7 @@ package internal
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -42,68 +43,94 @@ func NewK8sClientFromInterface(cs kubernetes.Interface) *K8sClient {
 	return &K8sClient{cs: cs, Namespace: "default"}
 }
 
-// ProvisionRunner creates the runner pod. The exact shape (host-network,
-// privileged, two emptyDir volumes, single container, RUNNER_JITCONFIG env,
-// ephemeral-storage limit on scaleway-em-rv1 only) is load-bearing. Don't tweak
-// without a test.
-func (k *K8sClient) ProvisionRunner(ctx context.Context, jitConfig, runnerName, image string, sel NodeSelector, entity Entity) error {
-	if !sel.Valid() {
-		return ErrEmptySelector
-	}
+// runnerPodOptions is what each workload adds on top of the shared runner pod
+// shape. Everything else comes from newRunnerPod and must stay identical
+// across workloads.
+type runnerPodOptions struct {
+	Workload                      string
+	Labels                        map[string]string
+	Env                           []corev1.EnvVar
+	ActiveDeadlineSeconds         int64
+	TerminationGracePeriodSeconds *int64
+	Volumes                       []corev1.Volume
+	VolumeMounts                  []corev1.VolumeMount
+}
+
+// newRunnerPod builds the pod shape shared by the CI and MCP workloads. The
+// shape (host-network, privileged, two emptyDir volumes, single container,
+// ephemeral-storage limit on scaleway-em-rv1 only) is load-bearing. Don't
+// tweak without a test.
+func newRunnerPod(spec RunnerSpec, o runnerPodOptions) *corev1.Pod {
 	limits := corev1.ResourceList{
 		"riseproject.com/runner": resource.MustParse("1"),
 	}
-	if sel.Board == BoardScalewayEMRV1 {
+	if spec.Selector.Board == BoardScalewayEMRV1 {
 		limits["ephemeral-storage"] = resource.MustParse("90Gi")
 	}
 
 	// Pod labels mirror the selector so AvailableSlots can count actives with
 	// the same selector it uses for nodes.
 	podLabels := map[string]string{
-		"app":                         "rise-riscv-runner",
-		"riseproject.dev/entity_id":   strconv.FormatInt(entity.ID, 10),
-		"riseproject.dev/entity_name": entity.Name,
+		"app":         "rise-riscv-runner",
+		LabelWorkload: o.Workload,
 	}
-	for key, v := range sel.Labels() {
+	for key, v := range o.Labels {
+		podLabels[key] = v
+	}
+	for key, v := range spec.Selector.Labels() {
 		podLabels[key] = v
 	}
 
-	pod := &corev1.Pod{
+	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:   runnerName,
+			Name:   spec.Name,
 			Labels: podLabels,
 		},
 		Spec: corev1.PodSpec{
-			NodeSelector: sel.Labels(),
-			// 24h queue limit + 5d execution limit + 2h buffer = 525600s.
-			ActiveDeadlineSeconds: ptr.To(int64(525600)),
-			RestartPolicy:         corev1.RestartPolicyNever,
-			HostNetwork:           true,
+			NodeSelector:                  spec.Selector.Labels(),
+			ActiveDeadlineSeconds:         ptr.To(o.ActiveDeadlineSeconds),
+			TerminationGracePeriodSeconds: o.TerminationGracePeriodSeconds,
+			RestartPolicy:                 corev1.RestartPolicyNever,
+			HostNetwork:                   true,
 			Containers: []corev1.Container{{
 				Name:            "runner",
-				Image:           image,
-				ImagePullPolicy: corev1.PullIfNotPresent,
+				Image:           spec.Image,
+				ImagePullPolicy: corev1.PullPolicy(spec.PullPolicy),
 				// privileged is required so the in-container dockerd can set
 				// up iptables rules and the docker0 bridge.
 				SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)},
-				Env: []corev1.EnvVar{
-					{Name: "RUNNER_WAIT_FOR_DOCKER_IN_SECONDS", Value: "60"},
-					{Name: "RUNNER_JITCONFIG", Value: jitConfig},
-				},
-				Resources: corev1.ResourceRequirements{Limits: limits},
-				VolumeMounts: []corev1.VolumeMount{
+				Env:             o.Env,
+				Resources:       corev1.ResourceRequirements{Limits: limits},
+				VolumeMounts: append([]corev1.VolumeMount{
 					{Name: "docker-graph", MountPath: "/var/lib/docker"},
 					{Name: "k0s", MountPath: "/var/lib/k0s"},
-				},
+				}, o.VolumeMounts...),
 			}},
-			Volumes: []corev1.Volume{
+			Volumes: append([]corev1.Volume{
 				{Name: "docker-graph", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 				{Name: "k0s", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-			},
+			}, o.Volumes...),
 		},
 	}
-	_, err := k.cs.CoreV1().Pods(k.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	return err
+}
+
+// createRunnerPod is the create call both Provision*Runner methods share.
+func (k *K8sClient) createRunnerPod(ctx context.Context, pod *corev1.Pod) (*corev1.Pod, error) {
+	created, err := k.cs.CoreV1().Pods(k.Namespace).Create(ctx, pod, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil, ErrPodExists
+	}
+	return created, err
+}
+
+// PullPolicyFor picks IfNotPresent for the image the device plugin
+// pre-caches on every runner node, and Always for anything else so new tags
+// are picked up.
+func PullPolicyFor(image, precached string) PullPolicy {
+	if image == precached {
+		return PullIfNotPresent
+	}
+	return PullAlways
 }
 
 func (k *K8sClient) ListPods(ctx context.Context) ([]Pod, error) {
@@ -124,6 +151,7 @@ func (k *K8sClient) ListPods(ctx context.Context) ([]Pod, error) {
 func convertPod(p *corev1.Pod) Pod {
 	out := Pod{
 		Name:         p.Name,
+		Workload:     p.Labels[LabelWorkload],
 		Phase:        string(p.Status.Phase),
 		NodeName:     p.Spec.NodeName,
 		Message:      p.Status.Message,
@@ -354,8 +382,90 @@ func (k *K8sClient) AvailableSlots(ctx context.Context, sel NodeSelector) (Capac
 	}, nil
 }
 
+var _ KubeClient = (*K8sClient)(nil)
+
+// FailureInfo is the sealed interface implemented by FailureInfoV1 and
+// FailureInfoV2. Two on-disk schemas coexist for workers.failure_info /
+// jobs.failure_info, and which one is correct depends on the failure
+// mode:
+//
+//   - FailureInfoV1 (non-pod failures): {"version":1,"message":"..."} --
+//     a free-form human message with no structured fields. Used by the
+//     scheduler when the failure isn't a k8s pod outcome (installation
+//     404, job missing on GitHub, run completed with a queued job, ...).
+//   - FailureInfoV2 (pod failures): {"version":2, "reason":<enum>,
+//     "pod_reason":..., "pod_message":..., "containers":..., "events":...}
+//     populated from CollectPodFailureInfo. Reason is a typed enum value
+//     (ReasonPodFailed, ReasonPodStuckPending, ...).
+//
+// DB.Mark{Job,Worker}Failed accept the interface so a caller can pass
+// either variant; the on-disk shape is determined by the concrete type.
+// Renderers must look at "version" in the parsed JSON first and pick
+// the right branch.
+type FailureInfo interface {
+	isFailureInfo()
+}
+
+// FailureInfoV1 is the non-pod failure shape: a free-form message and
+// nothing else. Marshals as {"version":1, "message":"..."}.
+type FailureInfoV1 struct {
+	Message string
+}
+
+// FailureInfoV2 is the structured pod-failure shape produced by
+// CollectPodFailureInfo. Marshals as {"version":2, "reason":..., ...}.
+type FailureInfoV2 struct {
+	Reason       FailureReason
+	PodReason    string
+	PodMessage   string
+	Containers   map[string]ContainerInfo
+	Events       []EventInfo
+	CollectError string
+}
+
+func (FailureInfoV1) isFailureInfo() {}
+
+func (FailureInfoV2) isFailureInfo() {}
+
+func (f FailureInfoV1) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Version int    `json:"version"`
+		Message string `json:"message,omitempty"`
+	}{1, f.Message})
+}
+
+func (f FailureInfoV2) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Version      int                      `json:"version"`
+		Reason       FailureReason            `json:"reason"`
+		PodReason    string                   `json:"pod_reason,omitempty"`
+		PodMessage   string                   `json:"pod_message,omitempty"`
+		Containers   map[string]ContainerInfo `json:"containers,omitempty"`
+		Events       []EventInfo              `json:"events,omitempty"`
+		CollectError string                   `json:"collect_error,omitempty"`
+	}{2, f.Reason, f.PodReason, f.PodMessage, f.Containers, f.Events, f.CollectError})
+}
+
+// ContainerInfo holds termination details + optional logs for one container.
+type ContainerInfo struct {
+	ExitCode *int32 `json:"exit_code"`
+	Reason   string `json:"reason"`
+	Message  string `json:"message"`
+	Logs     string `json:"logs,omitempty"`
+}
+
+// EventInfo captures one Kubernetes pod event.
+type EventInfo struct {
+	Type      string `json:"type"`
+	Reason    string `json:"reason"`
+	Message   string `json:"message"`
+	Count     int32  `json:"count"`
+	FirstSeen string `json:"first_seen,omitempty"`
+	LastSeen  string `json:"last_seen,omitempty"`
+}
+
 // CollectPodFailureInfo builds the FailureInfoV2 shape: container exit
-// codes/messages/logs plus pod events. Best-effort — never returns an error.
+// codes/messages/logs plus pod events. Best-effort: never returns an error.
 func (k *K8sClient) CollectPodFailureInfo(ctx context.Context, p Pod, reason FailureReason) FailureInfoV2 {
 	info := FailureInfoV2{
 		Reason:     reason,

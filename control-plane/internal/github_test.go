@@ -40,8 +40,7 @@ func newTestClient(t *testing.T) (*GHClient, *http.ServeMux, *httptest.Server) {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	cfg := Config{GHAppOrgKey: testKeyPEM(t), GHAppPersonalKey: testKeyPEM(t)}
-	gh, err := NewGHClient(cfg)
+	gh, err := NewGHClient(testKeyPEM(t), testKeyPEM(t))
 	if err != nil {
 		t.Fatalf("NewGHClient: %v", err)
 	}
@@ -56,10 +55,10 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 }
 
 func TestNewGHClient_RejectsBadPEM(t *testing.T) {
-	if _, err := NewGHClient(Config{GHAppOrgKey: "not pem", GHAppPersonalKey: testKeyPEM(t)}); err == nil {
+	if _, err := NewGHClient("not pem", testKeyPEM(t)); err == nil {
 		t.Error("expected error on bad org key")
 	}
-	if _, err := NewGHClient(Config{GHAppOrgKey: testKeyPEM(t), GHAppPersonalKey: "not pem"}); err == nil {
+	if _, err := NewGHClient(testKeyPEM(t), "not pem"); err == nil {
 		t.Error("expected error on bad personal key")
 	}
 }
@@ -358,7 +357,7 @@ func TestListRunnersRepo_NoPaginationHeader(t *testing.T) {
 	gh, mux, _ := newTestClient(t)
 	mux.HandleFunc("/repos/user/proj/actions/runners", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"runners": []map[string]any{
-			{"id": 9, "name": "rise-riscv-runner-staging-abc", "status": "online", "busy": true},
+			{"id": 9, "name": "riscv-runner-ci-staging-abc000000", "status": "online", "busy": true},
 		}})
 	})
 	out, err := gh.ListRunnersRepo(context.Background(), "tok", "user/proj")

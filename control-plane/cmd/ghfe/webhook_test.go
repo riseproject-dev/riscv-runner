@@ -24,14 +24,13 @@ const webhookSecret = "test-secret"
 // fixture needs it.
 var testSender = map[string]any{"id": float64(4242)}
 
-func newTestApp() (*App, *testutil.FakeDB) {
-	db := testutil.NewFakeDB()
-	cfg := internal.Config{
-		Prod:          false,
+func newTestApp() (*App, *testutil.FakeCIDB) {
+	db := testutil.NewFakeCIDB()
+	cfg := internal.CIConfig{
+		Config:        internal.Config{Prod: false},
 		WebhookSecret: webhookSecret,
 		ImageUbuntu24: "img24",
 		ImageUbuntu26: "img26",
-		RunnerPrefix:  "rise-riscv-runner-staging-",
 	}
 	return &App{Config: cfg, DB: db, GH: &testutil.FakeGH{}}, db
 }

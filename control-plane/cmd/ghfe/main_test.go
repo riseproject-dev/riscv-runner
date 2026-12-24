@@ -13,7 +13,7 @@ import (
 )
 
 func TestHandleHealth(t *testing.T) {
-	app := &App{Config: internal.Config{}, DB: testutil.NewFakeDB(), GH: &testutil.FakeGH{}}
+	app := &App{Config: internal.CIConfig{}, DB: testutil.NewFakeCIDB(), GH: &testutil.FakeGH{}}
 	r := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
 	app.handleHealth(w, r)
@@ -26,7 +26,7 @@ func TestHandleHealth(t *testing.T) {
 }
 
 func TestRoutes_HealthAndSetupRegistered(t *testing.T) {
-	app := &App{Config: internal.Config{}, DB: testutil.NewFakeDB(), GH: &testutil.FakeGH{}}
+	app := &App{Config: internal.CIConfig{}, DB: testutil.NewFakeCIDB(), GH: &testutil.FakeGH{}}
 	mux := app.Routes()
 
 	for _, c := range []struct {
@@ -71,7 +71,7 @@ func TestHTTPError_StatusMapping(t *testing.T) {
 }
 
 func TestWithPerfLog_EmitsOnlyWhenEnabled(t *testing.T) {
-	app := &App{Config: internal.Config{}, DB: testutil.NewFakeDB(), GH: &testutil.FakeGH{}}
+	app := &App{Config: internal.CIConfig{}, DB: testutil.NewFakeCIDB(), GH: &testutil.FakeGH{}}
 
 	// Handler that opts in
 	hOn := app.withPerfLog(func(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,54 @@
+name: Scaleway secrets
+description: >-
+  Export the latest enabled version of Scaleway Secret Manager secrets as
+  masked environment variables for the following steps of the job.
+
+inputs:
+  secrets:
+    description: >-
+      One `NAME=SECRET_ID` per line. Prefix the ID with `sha256:` to export the
+      hex SHA-256 of the (whitespace-trimmed) value instead of the value.
+    required: true
+  scw-secret-key:
+    description: Scaleway API secret key allowed to access these secrets
+    required: true
+  region:
+    description: Secret Manager region
+    default: fr-par
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SECRETS: ${{ inputs.secrets }}
+        SCW_SECRET_KEY: ${{ inputs.scw-secret-key }}
+        SCW_REGION: ${{ inputs.region }}
+      run: |
+        set -eux -o pipefail
+        while IFS='=' read -r name id; do
+          name=${name//[[:space:]]/}
+          id=${id//[[:space:]]/}
+          [ -n "$name" ] || continue
+          mode=raw
+          case $id in
+            sha256:*) mode=sha256; id=${id#sha256:} ;;
+          esac
+          value=$(curl -fsS -H "X-Auth-Token: $SCW_SECRET_KEY" \
+            "https://api.scaleway.com/secret-manager/v1beta1/regions/$SCW_REGION/secrets/$id/versions/latest_enabled/access" \
+            | jq -er .data | base64 -d)
+          case $mode in
+            sha256)
+              value=${value#"${value%%[![:space:]]*}"}
+              value=${value%"${value##*[![:space:]]}"}
+              value=$(printf %s "$value" | sha256sum | cut -d' ' -f1)
+              ;;
+          esac
+          # Masking is per line, so multi-line values (PEM keys, kubeconfigs) need every line registered.
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then echo "::add-mask::$line"; fi
+          done <<< "$value"
+          delim="EOF_$(openssl rand -hex 16)"
+          printf '%s<<%s\n%s\n%s\n' "$name" "$delim" "$value" "$delim" >> "$GITHUB_ENV"
+          echo "exported $name"
+        done <<< "$SECRETS"

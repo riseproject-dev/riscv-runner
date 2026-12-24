@@ -6,7 +6,7 @@ nav_order: 4
 
 # Container Images
 
-Each CI runner pod uses a single unified container image: the GitHub Actions runner together with the full set of tools listed below. The image is built for `linux/riscv64` on a shared base image and stored in the Scaleway Container Registry.
+Each CI runner pod uses a single unified container image: the GitHub Actions runner together with the full set of tools listed below. Machines handed to AI agents (the MCP workload) use a sibling image with the same tools, an SSH server and no GitHub runner. Both are built for `linux/riscv64` on a shared base image and stored in the Scaleway Container Registry.
 
 **Source:** the [`runner/images/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/images) directory.
 
@@ -18,13 +18,13 @@ The base is a multi-stage build based on Ubuntu with every tool, runtime and the
 
 ### Versions and build args
 
-`docker-bake.hcl` defines two targets per Ubuntu release: the base (`ubuntu-base-24-04`, never pushed) and the CI image (`ci-ubuntu-24-04`), and likewise for 26.04. The CI target builds `FROM` the base through a `target:` context. Each target's args are `COMMON_ARGS` (Go, Node.js, Gradle, Maven, Rust, Docker tooling, the GitHub runner) merged with that release's entry in `OS_ARGS` (Python, whose tarballs are built per Ubuntu release), plus `OS_VERSION`. A key in `OS_ARGS` overrides the same key in `COMMON_ARGS`.
+`docker-bake.hcl` defines three targets per Ubuntu release: the base (`ubuntu-base-24-04`, never pushed), the CI image (`ci-ubuntu-24-04`) and the MCP image (`mcp-ubuntu-24-04`), and likewise for 26.04. The CI and MCP targets build `FROM` the base through a `target:` context, so building them in one invocation gives both images identical base layers. Each target's args are `COMMON_ARGS` (Go, Node.js, Gradle, Maven, Rust, Docker tooling, the GitHub runner) merged with that release's entry in `OS_ARGS` (Python, whose tarballs are built per Ubuntu release), plus `OS_VERSION`. A key in `OS_ARGS` overrides the same key in `COMMON_ARGS`.
 
 ```sh
 cd runner/images
 docker buildx bake --print ci-ubuntu-26-04    # inspect resolved args
 docker buildx bake ci-ubuntu-24-04            # build the CI image
-OS_VERSION=24.04 docker buildx bake           # every 24.04 image
+OS_VERSION=24.04 docker buildx bake           # CI and MCP 24.04 images on one shared base
 TAG=dev docker buildx bake                    # build every image, tagged :dev
 docker buildx bake ci-ubuntu-24-04 --set ci-ubuntu-24-04.args.GO124_VERSION=1.24.14
 ```
@@ -63,6 +63,19 @@ The image aims to track the [official GitHub Actions Ubuntu runner images](https
 
 The image creates a non-root `runner` user with passwordless sudo. All workflow steps run inside this single container. The pod runs with `privileged: true` and host network so the in-pod Docker daemon can program iptables and bridge devices.
 
+## MCP machine image
+
+**Dockerfile:** [`mcp/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/mcp/Dockerfile.ubuntu).
+
+The MCP image is the shared base plus OpenSSH `sshd` (with the distro host keys removed) and a Go entrypoint built from [`mcp/entrypoint/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/images/mcp/entrypoint), cross-compiled on the build host. The entrypoint:
+
+1. Copies the pod's Secret (keys and token) into `runner`-owned files under `~/.rise-riscv-runner/`.
+2. Runs `start-dockerd.sh` like the CI image and waits up to 60 s for `docker info`.
+3. Starts `sshd` as `runner` on `127.0.0.1:2222`, with the machine's host key, the agent's public key and the image environment for login shells.
+4. Opens a reverse SSH tunnel to the jumpbox, pinning its host key, and reports readiness to the allocation service after every registration. It reconnects with backoff when the tunnel drops.
+5. Reports tunnelled traffic to the allocation service at most once a minute, which renews the machine's lease.
+6. Exits when the allocation service says the machine has ended, or on SIGTERM after stopping the tunnel, `sshd` and Docker.
+
 ## Build pipeline
 
 **Workflow:** [`.github/workflows/deploy-runner.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/deploy-runner.yml).
@@ -97,6 +110,9 @@ ghcr.io/riseproject-dev/riscv-runner
 | `ci/ubuntu-<version>:prod` | CI runner image, Ubuntu 24.04 or 26.04 | `main` (deploy-prod) |
 | `ci/ubuntu-<version>:staging` | CI runner image, Ubuntu 24.04 or 26.04 | `main` (deploy-staging) |
 | `ci/ubuntu-<version>:sha-<sha>` | Per-commit build | every build |
+| `mcp/ubuntu-<version>:prod` | MCP machine image, Ubuntu 24.04 or 26.04 | `main` (deploy-prod) |
+| `mcp/ubuntu-<version>:staging` | MCP machine image, Ubuntu 24.04 or 26.04 | `main` (deploy-staging) |
+| `mcp/ubuntu-<version>:sha-<sha>` | Per-commit build | every build |
 
 ## Source files
 
@@ -106,6 +122,8 @@ ghcr.io/riseproject-dev/riscv-runner
 | [`start-dockerd.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/start-dockerd.sh) | Starts `containerd` and `dockerd`, shared by every workload |
 | [`ci/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/Dockerfile.ubuntu) | CI image: base plus the GitHub Actions runner |
 | [`ci/entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/entrypoint.sh) | CI PID-1 entrypoint, runs `run.sh --jitconfig "$RUNNER_JITCONFIG"` |
+| [`mcp/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/mcp/Dockerfile.ubuntu) | MCP image: base plus `sshd` and the Go entrypoint |
+| [`mcp/entrypoint/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/images/mcp/entrypoint) | MCP entrypoint (Go module): Docker, `sshd`, jumpbox tunnel, lease pulses |
 | [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) | Build targets and pinned versions/checksums for all bundled tools and runtimes |
 | [`versions-map.json`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/versions-map.json) | Mapping from bake args to `actions/runner-images` manifest entries |
 | [`.github/workflows/deploy-runner.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/deploy-runner.yml) | Build, smoke test, staging deploy, prod deploy |

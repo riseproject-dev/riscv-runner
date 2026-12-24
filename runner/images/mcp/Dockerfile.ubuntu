@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+
+# RISC-V machine (RVM) image for the MCP workload. `base` is the shared
+# ../Dockerfile.ubuntu, passed in by docker-bake.hcl.
+
+ARG GO126_VERSION
+
+# Cross-compiled on the build platform so Go never runs under QEMU.
+FROM --platform=$BUILDPLATFORM docker.io/golang:${GO126_VERSION} AS entrypoint
+
+WORKDIR /src
+COPY entrypoint/go.mod entrypoint/go.sum ./
+RUN go mod download
+COPY entrypoint/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build -trimpath -ldflags=-s -o /out/riscv-runner-entrypoint .
+
+##########################################
+# Build final image
+
+FROM base
+
+USER root
+RUN bash -eux -o pipefail <<'EOF'
+    # The base already pulls openssh-server in through the `ssh` package.
+    if ! dpkg -s openssh-server >/dev/null 2>&1; then
+        apt-get update
+        apt-get install -y --no-install-recommends openssh-server
+        apt-get clean
+        rm -rf /var/lib/apt/lists/*
+    fi
+
+    # The entrypoint runs its own sshd with a per-machine host key.
+    rm -f /etc/ssh/ssh_host_*
+    rm -f /etc/init.d/ssh /usr/lib/systemd/system/ssh.service /usr/lib/systemd/system/ssh.socket
+EOF
+
+# No --link: its layer would reset /usr/local/bin to 0755 and undo the base chmod.
+COPY --from=entrypoint --chmod=0755 /out/riscv-runner-entrypoint /usr/local/bin/riscv-runner-entrypoint
+
+USER runner
+
+ENTRYPOINT ["/usr/local/bin/docker-init", "--", "/usr/local/bin/riscv-runner-entrypoint"]
