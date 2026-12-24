@@ -134,18 +134,18 @@ For experimenting with the runner image without going through CI:
 
 ```sh
 cd runner/images
-docker buildx bake ubuntu-24-04
+docker buildx bake ci-ubuntu-24-04
 ```
 
-Use `ubuntu-26-04` for the 26.04 image, or no target to build both. See the [images architecture page](../architecture/images#versions-and-build-args) for how pinned versions are passed in.
+Use `ci-ubuntu-26-04` for the 26.04 image, `OS_VERSION=24.04` with no target for every 24.04 image, or no target at all to build every image. See the [images architecture page](../architecture/images#versions-and-build-args) for how pinned versions are passed in.
 
 Best run on a RISC-V host so no emulation is involved. On x86_64, `binfmt_misc` with QEMU will let the build complete, slowly.
 
 ## Rolling out an image update
 
-1. Merge a PR that changes `images/**`. CI builds `/runner/ubuntu-24.04:sha-<sha>` and pushes it.
+1. Merge a PR that changes `images/**`. CI builds `/ci/ubuntu-24.04:sha-<sha>` (and the 26.04 one) and pushes them.
 2. `test-runner` starts that image as an ephemeral runner and `smoke-test` runs a job on it. If either fails, nothing is deployed: check the `test-runner-diag` artifact for the image's logs and `_diag/`.
-3. `deploy-staging` retags as `/runner/ubuntu-24.04:staging`, then `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin -n kube-system`. The init container in the daemonset pre-pulls the new image to every node.
-4. The `deploy-prod` job waits for an environment-gated approval before retagging as `/runner/ubuntu-24.04:prod`. New runner pods provisioned after that point pull the new image.
+3. `deploy-staging` retags as `/ci/ubuntu-24.04:staging`, then `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin -n kube-system`. The init container in the daemonset pre-pulls the new image to every node.
+4. The `deploy-prod` job waits for an environment-gated approval before retagging as `/ci/ubuntu-24.04:prod`. New runner pods provisioned after that point pull the new image.
 
 A runner pod that is currently running an old image will keep that image for the duration of its job. Image updates are not retroactive.

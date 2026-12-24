@@ -1,6 +1,6 @@
 # images
 
-Container image for running GitHub Actions workflows on RISC-V (`linux/riscv64`). Built natively on RISC-V hardware and pushed to the Scaleway Container Registry.
+Container images for RISC-V (`linux/riscv64`): the CI image runs GitHub Actions workflows on top of a shared base. Built natively on RISC-V hardware and pushed to the Scaleway Container Registry.
 
 For the full image inventory (every preinstalled tool with its version), the build-and-deploy pipeline, image tags, and the version-sync script, see [Architecture — Container Images](https://riscv-runners.riseproject.dev/docs/architecture/images). This README covers only what a contributor working in `images/` needs to know.
 
@@ -8,12 +8,17 @@ For the full image inventory (every preinstalled tool with its version), the bui
 
 ```
 runner/images/
-├── Dockerfile.ubuntu              Runner image (multi-stage, all versions passed as build args)
-├── docker-bake.hcl                Build targets per Ubuntu release and every pinned version/checksum
+├── Dockerfile.ubuntu              Shared base: tools and Docker, no entrypoint (all versions passed as build args)
+├── start-dockerd.sh               Shared: starts containerd and dockerd, stays in the foreground until SIGTERM
+├── docker-bake.hcl                Targets (base, CI) per Ubuntu release and every pinned version/checksum
 ├── Dockerfile.kube-proxy          Multi-architecture Kubernetes kube-proxy image
 ├── Dockerfile.pause               Multi-architecture Kubernetes pause image
-└── riscv-runner-entrypoint.sh     PID-1 entrypoint, exec's run.sh --jitconfig "$RUNNER_JITCONFIG"
+└── ci/
+    ├── Dockerfile.ubuntu          FROM base + GitHub Actions runner
+    └── entrypoint.sh              PID-1 entrypoint: start-dockerd.sh, then run.sh --jitconfig "$RUNNER_JITCONFIG"
 ```
+
+The CI target takes the base through a `target:` context (`FROM base`).
 
 Companion files outside `runner/images/`:
 
@@ -25,10 +30,11 @@ Companion files outside `runner/images/`:
 ## Build locally
 
 ```sh
-docker buildx bake ubuntu-24-04                # or ubuntu-26-04; no target builds both
-docker buildx bake --print ubuntu-26-04        # show the resolved build args
+docker buildx bake ci-ubuntu-24-04             # CI image; or ci-ubuntu-26-04; no target builds every image
+OS_VERSION=24.04 docker buildx bake            # every 24.04 image, as CI does
+docker buildx bake --print ci-ubuntu-26-04     # show the resolved build args
 TAG=dev docker buildx bake                     # override the :local tag
-docker buildx bake ubuntu-24-04 --set ubuntu-24-04.args.GO124_VERSION=1.24.14
+docker buildx bake ci-ubuntu-24-04 --set ci-ubuntu-24-04.args.GO124_VERSION=1.24.14
 ```
 
 Args for each target are `COMMON_ARGS` merged with that release's `OS_ARGS` entry (Python tarballs are built per Ubuntu release).
@@ -80,4 +86,4 @@ Each entry maps a bake arg name to a field in the upstream runner-images manifes
 }
 ```
 
-`json_tool` is the path through the manifest tree; `match_prefix` filters list-valued entries (e.g. Python's multiple installed versions). With `per_os`, the value is written to every `OS_ARGS` block from that release's manifest; without it, to `COMMON_ARGS` from the 24.04 manifest. `python_build` (and `freethreaded`) also resolve `*_BUILD`, `*_SHA256` (and `*T_SHA256`) from riseproject-dev/python-versions. A new arg must also be added to `docker-bake.hcl` and declared with `ARG` in `Dockerfile.ubuntu`.
+`json_tool` is the path through the manifest tree; `match_prefix` filters list-valued entries (e.g. Python's multiple installed versions). With `per_os`, the value is written to every `OS_ARGS` block from that release's manifest; without it, to `COMMON_ARGS` from the 24.04 manifest. `python_build` (and `freethreaded`) also resolve `*_BUILD`, `*_SHA256` (and `*T_SHA256`) from riseproject-dev/python-versions. A new arg must also be added to `docker-bake.hcl` and declared with `ARG` in the Dockerfile that uses it.

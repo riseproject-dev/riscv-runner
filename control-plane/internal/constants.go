@@ -261,14 +261,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		cfg.PostgresSchema = "prod"
 		cfg.RunnerGroup = "RISE RISC-V Runners"
 		cfg.RunnerPrefix = "rise-riscv-runner-"
-		cfg.ImageUbuntu24 = fmt.Sprintf("%s/runner/ubuntu-24.04:prod", RunnerRegistry)
-		cfg.ImageUbuntu26 = fmt.Sprintf("%s/runner/ubuntu-26.04:prod", RunnerRegistry)
+		cfg.ImageUbuntu24 = fmt.Sprintf("%s/ci/ubuntu-24.04:prod", RunnerRegistry)
+		cfg.ImageUbuntu26 = fmt.Sprintf("%s/ci/ubuntu-26.04:prod", RunnerRegistry)
 	} else {
 		cfg.PostgresSchema = "staging"
 		cfg.RunnerGroup = "RISE RISC-V Runners (staging)"
 		cfg.RunnerPrefix = "rise-riscv-runner-staging-"
-		cfg.ImageUbuntu24 = fmt.Sprintf("%s/runner/ubuntu-24.04:staging", RunnerRegistry)
-		cfg.ImageUbuntu26 = fmt.Sprintf("%s/runner/ubuntu-26.04:staging", RunnerRegistry)
+		cfg.ImageUbuntu24 = fmt.Sprintf("%s/ci/ubuntu-24.04:staging", RunnerRegistry)
+		cfg.ImageUbuntu26 = fmt.Sprintf("%s/ci/ubuntu-26.04:staging", RunnerRegistry)
 	}
 
 	return cfg, nil

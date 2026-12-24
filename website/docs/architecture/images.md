@@ -6,26 +6,27 @@ nav_order: 4
 
 # Container Images
 
-Each runner pod uses a single unified container image: the GitHub Actions runner together with the full set of tools listed below. The image is built for `linux/riscv64` and stored in the Scaleway Container Registry.
+Each CI runner pod uses a single unified container image: the GitHub Actions runner together with the full set of tools listed below. The image is built for `linux/riscv64` on a shared base image and stored in the Scaleway Container Registry.
 
 **Source:** the [`runner/images/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/images) directory.
 
 ## Runner image
 
-**Dockerfile:** [`Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu).
+**Dockerfiles:** the shared base [`Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu) and the CI layer [`ci/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/Dockerfile.ubuntu).
 
-The runner image is a multi-stage build based on Ubuntu. `Dockerfile.ubuntu` holds no versions: every tool version and checksum is a build arg supplied by [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl). The build pipeline produces Ubuntu 24.04 and 26.04 images.
+The base is a multi-stage build based on Ubuntu with every tool, runtime and the Docker daemon, but no entrypoint. The CI image adds the GitHub Actions runner and its entrypoint on top. The Dockerfiles hold no versions: every tool version and checksum is a build arg supplied by [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl). The build pipeline produces Ubuntu 24.04 and 26.04 images.
 
 ### Versions and build args
 
-`docker-bake.hcl` defines one target per Ubuntu release (`ubuntu-24-04`, `ubuntu-26-04`). Each target's args are `COMMON_ARGS` (Go, Node.js, Gradle, Maven, Rust, Docker tooling, the GitHub runner) merged with that release's entry in `OS_ARGS` (Python, whose tarballs are built per Ubuntu release), plus `OS_VERSION`. A key in `OS_ARGS` overrides the same key in `COMMON_ARGS`.
+`docker-bake.hcl` defines two targets per Ubuntu release: the base (`ubuntu-base-24-04`, never pushed) and the CI image (`ci-ubuntu-24-04`), and likewise for 26.04. The CI target builds `FROM` the base through a `target:` context. Each target's args are `COMMON_ARGS` (Go, Node.js, Gradle, Maven, Rust, Docker tooling, the GitHub runner) merged with that release's entry in `OS_ARGS` (Python, whose tarballs are built per Ubuntu release), plus `OS_VERSION`. A key in `OS_ARGS` overrides the same key in `COMMON_ARGS`.
 
 ```sh
 cd runner/images
-docker buildx bake --print ubuntu-26-04       # inspect resolved args
-docker buildx bake ubuntu-24-04               # build one image
-TAG=dev docker buildx bake                    # build both, tagged :dev
-docker buildx bake ubuntu-24-04 --set ubuntu-24-04.args.GO124_VERSION=1.24.14
+docker buildx bake --print ci-ubuntu-26-04    # inspect resolved args
+docker buildx bake ci-ubuntu-24-04            # build the CI image
+OS_VERSION=24.04 docker buildx bake           # every 24.04 image
+TAG=dev docker buildx bake                    # build every image, tagged :dev
+docker buildx bake ci-ubuntu-24-04 --set ci-ubuntu-24-04.args.GO124_VERSION=1.24.14
 ```
 
 CI runs the same targets through `docker/bake-action`, overriding `REGISTRY` and `TAG`.
@@ -52,14 +53,13 @@ The image aims to track the [official GitHub Actions Ubuntu runner images](https
 
 ### Entrypoint and runtime
 
-[`riscv-runner-entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/riscv-runner-entrypoint.sh) is the PID-1 entrypoint, wrapped by `tini` (`docker-init`). It:
+[`ci/entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/entrypoint.sh), installed as `/usr/local/bin/riscv-runner-entrypoint.sh`, is the PID-1 entrypoint, wrapped by `tini` (`docker-init`). It:
 
 1. Verifies the container runs as the `runner` user in `/home/runner`.
-2. Detects iptables legacy vs nf_tables and adjusts PATH.
-3. Starts `containerd` then `dockerd --mtu=1450` in the background.
-4. Requires `RUNNER_VERSION` and `RUNNER_JITCONFIG` env vars.
-5. Launches `run.sh --jitconfig "$RUNNER_JITCONFIG"`.
-6. Forwards SIGTERM to the runner; a cleanup trap kills `dockerd` and `containerd` on exit.
+2. Starts the shared [`start-dockerd.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/start-dockerd.sh) in the background. That script detects iptables legacy vs nf_tables, then runs `containerd` and `dockerd --mtu=1450` until SIGTERM.
+3. Requires `RUNNER_VERSION` and `RUNNER_JITCONFIG` env vars.
+4. Launches `run.sh --jitconfig "$RUNNER_JITCONFIG"`.
+5. Forwards SIGTERM to the runner; a cleanup trap stops `start-dockerd.sh`, which stops `dockerd` and `containerd`.
 
 The image creates a non-root `runner` user with passwordless sudo. All workflow steps run inside this single container. The pod runs with `privileged: true` and host network so the in-pod Docker daemon can program iptables and bridge devices.
 
@@ -73,8 +73,8 @@ A single `build-runner` matrix job builds the runner image. Currently only `ubun
 - **Platform:** `linux/riscv64`, built natively on self-hosted `ubuntu-24.04-riscv` runners. No QEMU emulation in the build path.
 - **Caching:** GitHub Actions Cache (`type=gha`) for Docker layer reuse. A concurrency group ensures only one build runs per scope.
 - **Registry choice:** Scaleway for `riseproject-dev/main`, `ghcr.io` for other internal branches, a tar artifact for external PRs.
-- **Smoke test:** before any deploy, `test-runner` runs the freshly built `/runner/ubuntu-24.04:sha-<sha>` image on an `ubuntu-24.04-riscv` runner, the same way the control plane runs it (`docker run --privileged` with `RUNNER_JITCONFIG`), registered as an ephemeral repository runner with the label `test-<run_id>-<run_attempt>`. The `smoke-test` job targets that label and runs `actions/checkout`. Both deploy jobs depend on both jobs. The image's logs and `_diag/` are uploaded as the `test-runner-diag` artifact. Skipped for fork PRs, whose images are not pushed.
-- **Deploy:** after `main` builds and passes the smoke test, `deploy-staging` retags `/runner/ubuntu-24.04:staging`, then `deploy-prod` retags `/runner/ubuntu-24.04:prod` after an environment-gated approval. Both deploys `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin` so each node pre-pulls the new image via the init container in the daemonset.
+- **Smoke test:** before any deploy, `test-runner` runs the freshly built `/ci/ubuntu-24.04:sha-<sha>` image on an `ubuntu-24.04-riscv` runner, the same way the control plane runs it (`docker run --privileged` with `RUNNER_JITCONFIG`), registered as an ephemeral repository runner with the label `test-<run_id>-<run_attempt>`. The `smoke-test` job targets that label and runs `actions/checkout`. Both deploy jobs depend on both jobs. The image's logs and `_diag/` are uploaded as the `test-runner-diag` artifact. Skipped for fork PRs, whose images are not pushed.
+- **Deploy:** after `main` builds and passes the smoke test, `deploy-staging` retags `/ci/ubuntu-24.04:staging`, then `deploy-prod` retags `/ci/ubuntu-24.04:prod` after an environment-gated approval. Both deploys `kubectl rollout restart daemonset/rise-riscv-runner-device-plugin` so each node pre-pulls the new image via the init container in the daemonset.
 
 ### Version sync
 
@@ -94,19 +94,18 @@ ghcr.io/riseproject-dev/riscv-runner
 
 | Tag | Image | Source branch |
 |-----|-------|---------------|
-| `runner-ubuntu-24.04-prod` | Runner image, Ubuntu 24.04 | `main` (deploy-prod) |
-| `runner-ubuntu-26.04-prod` | Runner image, Ubuntu 26.04 | `main` (deploy-prod) |
-| `runner-ubuntu-24.04-staging` | Runner image, Ubuntu 24.04 | `main` (deploy-staging) |
-| `runner-ubuntu-26.04-staging` | Runner image, Ubuntu 26.04 | `main` (deploy-staging) |
-| `runner-ubuntu-24.04-sha-<sha>` | Per-commit build | every build |
-| `runner-ubuntu-26.04-sha-<sha>` | Per-commit build | every build |
+| `ci/ubuntu-<version>:prod` | CI runner image, Ubuntu 24.04 or 26.04 | `main` (deploy-prod) |
+| `ci/ubuntu-<version>:staging` | CI runner image, Ubuntu 24.04 or 26.04 | `main` (deploy-staging) |
+| `ci/ubuntu-<version>:sha-<sha>` | Per-commit build | every build |
 
 ## Source files
 
 | File | Role |
 |------|------|
-| [`Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu) | Runner image (multi-stage: tools, language runtimes, container tooling) |
-| [`riscv-runner-entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/riscv-runner-entrypoint.sh) | PID-1 entrypoint, exec's `run.sh --jitconfig "$RUNNER_JITCONFIG"` |
+| [`Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/Dockerfile.ubuntu) | Shared base image (multi-stage: tools, language runtimes, container tooling) |
+| [`start-dockerd.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/start-dockerd.sh) | Starts `containerd` and `dockerd`, shared by every workload |
+| [`ci/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/Dockerfile.ubuntu) | CI image: base plus the GitHub Actions runner |
+| [`ci/entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/entrypoint.sh) | CI PID-1 entrypoint, runs `run.sh --jitconfig "$RUNNER_JITCONFIG"` |
 | [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) | Build targets and pinned versions/checksums for all bundled tools and runtimes |
 | [`versions-map.json`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/versions-map.json) | Mapping from bake args to `actions/runner-images` manifest entries |
 | [`.github/workflows/deploy-runner.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/.github/workflows/deploy-runner.yml) | Build, smoke test, staging deploy, prod deploy |

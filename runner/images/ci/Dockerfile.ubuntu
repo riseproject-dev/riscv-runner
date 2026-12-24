@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+
+# GitHub Actions runner image. `base` is the shared ../Dockerfile.ubuntu,
+# passed in by docker-bake.hcl.
+
+# Download github-action-runner
+FROM scratch AS github-action-runner
+
+ARG RUNNER_VERSION
+ARG RUNNER_BUILD
+ARG RUNNER_RELEASE_TAG=v${RUNNER_VERSION}-riscv64-${RUNNER_BUILD}
+ARG RUNNER_CHECKSUM
+ADD --link --checksum=${RUNNER_CHECKSUM} --unpack=true https://github.com/riseproject-dev/github-actions-runner/releases/download/${RUNNER_RELEASE_TAG}/actions-runner-linux-riscv64-${RUNNER_VERSION}.tar.gz /home/runner/actions-runner/cached/${RUNNER_VERSION}
+
+##########################################
+# Build final image
+
+FROM base
+
+ARG RUNNER_VERSION
+ENV RUNNER_VERSION=${RUNNER_VERSION}
+
+COPY entrypoint.sh /usr/local/bin/riscv-runner-entrypoint.sh
+
+# Setup GitHub runner
+COPY --link --from=github-action-runner --chown=1001:1001 --chmod=0777 /home/runner/actions-runner/cached/${RUNNER_VERSION} /home/runner/actions-runner/cached/${RUNNER_VERSION}
+RUN bash -eux -o pipefail <<'EOF'
+    # Install dependencies for the runner (if any)
+    sudo /home/runner/actions-runner/cached/${RUNNER_VERSION}/bin/installdependencies.sh
+
+    # Clean apt cache. Do NOT remove /var/lib/dpkg: it holds the package
+    # database and lock files; without it, `apt-get install` fails for users.
+    sudo apt-get clean
+    sudo rm -rf /var/lib/apt/lists/*
+EOF
+
+ENTRYPOINT ["/usr/local/bin/docker-init", "--", "/usr/local/bin/riscv-runner-entrypoint.sh"]

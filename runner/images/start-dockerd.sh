@@ -1,17 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
+# Starts containerd and dockerd, then stays in the foreground until SIGTERM
+# or until either daemon exits. Shared by every workload's entrypoint.
 set -eux -o pipefail
 
-# Some assertions before we get going
-test "$(whoami)" = "runner" || (echo "Must run as runner"; exit 1)
-test "$(realpath .)" = "/home/runner" || (echo "Must run from /home/runner"; exit 1)
-
 cleanup() {
-    echo "Shutting down..."
+    echo "Stopping dockerd and containerd..."
     [ -n "${DOCKERD_PID:-}" ] && sudo kill "$DOCKERD_PID" 2>/dev/null && wait "$DOCKERD_PID" 2>/dev/null || true
     [ -n "${CONTAINERD_PID:-}" ] && sudo kill "$CONTAINERD_PID" 2>/dev/null && wait "$CONTAINERD_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
+trap 'exit 0' TERM INT
 
 # --- PID cleanup ---
 sudo find /run /var/run -iname 'docker*.pid' -delete || :
@@ -60,15 +59,7 @@ sudo dockerd \
     &> >(sudo tee /var/log/dockerd.log >/dev/null) &
 DOCKERD_PID=$!
 
-# --- Run GitHub runner ---
-# RUNNER_WAIT_FOR_DOCKER_IN_SECONDS (set by the k8s pod spec) makes run-helper.sh
-# poll `docker ps` until dockerd is ready before launching Runner.Listener.
-test -n "${RUNNER_VERSION+x}" || (echo "RUNNER_VERSION is not defined"; exit 1)
-test -n "${RUNNER_JITCONFIG+x}" || (echo "RUNNER_JITCONFIG is not defined"; exit 1)
-/home/runner/actions-runner/cached/${RUNNER_VERSION}/run.sh --jitconfig --jitconfig "${RUNNER_JITCONFIG}" &
-RUNNER_PID=$!
-
-# tini only signals its direct child (this bash), so forward SIGTERM to the runner.
-trap 'kill $RUNNER_PID 2>/dev/null' TERM
-
-wait $RUNNER_PID || true
+rc=0
+wait -n "$CONTAINERD_PID" "$DOCKERD_PID" || rc=$?
+echo "containerd or dockerd exited with status $rc"
+exit 1

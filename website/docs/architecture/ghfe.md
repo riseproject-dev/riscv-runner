@@ -60,7 +60,7 @@ Unhandled `X-GitHub-Event` headers are recorded with `outcome=unhandled_event` a
 | Default | `ubuntu-26.04-riscv` | TBD | TBD | ubuntu-26.04 |
 | GGML scope: `ggml-org/*`, `riseproject-dev/llama.cpp`, `riseproject-dev/llama.cpp-validation` | `ubuntu-24.04-riscv` | `spacemit-k1` | `cloudv10x` | ubuntu-24.04 |
 
-Images resolve to `ghcr.io/riseproject-dev/riscv-runner/runner/ubuntu-<version>:prod` (or `:staging`).
+Images resolve to `ghcr.io/riseproject-dev/riscv-runner/ci/ubuntu-<version>:prod` (or `:staging`).
 
 ## Node selectors
 
