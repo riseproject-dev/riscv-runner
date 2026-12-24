@@ -75,7 +75,7 @@ func wrap[In, Out any](tool string, fn func(ctx context.Context, req *mcp.CallTo
 
 type tokenInfoKey struct{}
 
-// verifyAgentToken resolves the bearer token through mcp_tokens. Only the
+// verifyAgentToken resolves the bearer token through the tokens table. Only the
 // hash is ever compared, so issuing real tokens later is a matter of rows.
 func (a *App) verifyAgentToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	t, ok, err := a.DB.GetTokenByHash(ctx, hashToken(token))

@@ -16,7 +16,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// MCPMachineStatus matches mcp_machine_status_enum.
+// MCPMachineStatus matches machine_status_enum.
 type MCPMachineStatus string
 
 const (
@@ -31,7 +31,7 @@ func (s MCPMachineStatus) Active() bool {
 	return s == MCPMachineProvisioning || s == MCPMachineReady
 }
 
-// MCPFinishReason is stored verbatim in mcp_machines.finish_reason.
+// MCPFinishReason is stored verbatim in the machines.finish_reason column.
 type MCPFinishReason string
 
 const (
@@ -83,7 +83,7 @@ const (
 	MCPSecretDir = "/etc/rise-riscv-runner/secret"
 )
 
-// MCPToken is one row of mcp_tokens.
+// MCPToken is one row of the tokens table.
 type MCPToken struct {
 	ID          string
 	Description string
@@ -92,7 +92,7 @@ type MCPToken struct {
 	Disabled    bool
 }
 
-// MCPMachine is one row of mcp_machines.
+// MCPMachine is one row of the machines table.
 type MCPMachine struct {
 	PodName        string
 	TokenID        string
@@ -248,7 +248,7 @@ func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bo
 	var lifetimeSecs float64
 	err := d.q(ctx).QueryRow(ctx, `
 		SELECT id, description, max_machines, EXTRACT(EPOCH FROM max_lifetime)::float8, disabled
-		FROM mcp_tokens WHERE token_hash = $1
+		FROM tokens WHERE token_hash = $1
 	`, hash).Scan(&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPToken{}, false, nil
@@ -263,7 +263,7 @@ func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bo
 func (d *pgMCPDB) CountActiveMachines(ctx context.Context, tokenID string) (int, error) {
 	var n int
 	err := d.q(ctx).QueryRow(ctx,
-		`SELECT COUNT(*) FROM mcp_machines WHERE token_id = $1 AND `+activeMachine, tokenID).Scan(&n)
+		`SELECT COUNT(*) FROM machines WHERE token_id = $1 AND `+activeMachine, tokenID).Scan(&n)
 	return n, err
 }
 
@@ -277,7 +277,7 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
 	// The row lock serializes allocations per token, so two concurrent
 	// allocate calls cannot both pass the quota check.
 	var maxMachines int
-	err = tx.QueryRow(ctx, `SELECT max_machines FROM mcp_tokens WHERE id = $1 AND NOT disabled FOR UPDATE`,
+	err = tx.QueryRow(ctx, `SELECT max_machines FROM tokens WHERE id = $1 AND NOT disabled FOR UPDATE`,
 		m.TokenID).Scan(&maxMachines)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("token %q not found or disabled", m.TokenID)
@@ -286,7 +286,7 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
 		return err
 	}
 	var active int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM mcp_machines WHERE token_id = $1 AND `+activeMachine,
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM machines WHERE token_id = $1 AND `+activeMachine,
 		m.TokenID).Scan(&active); err != nil {
 		return err
 	}
@@ -295,7 +295,7 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
 	}
 
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO mcp_machines (pod_name, token_id, config, status, agent_key_fp, agent_public_key,
+		INSERT INTO machines (pod_name, token_id, config, status, agent_key_fp, agent_public_key,
 		                          pod_key_fp, pod_token_hash, host_public_key, created_at,
 		                          lease_deadline, hard_deadline)
 		VALUES ($1, $2, $3, 'provisioning', $4, $5, $6, $7, $8, $9, $10, $11)
@@ -313,7 +313,7 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
 
 func (d *pgMCPDB) GetMachine(ctx context.Context, podName string) (MCPMachine, bool, error) {
 	m, err := scanMachine(d.q(ctx).QueryRow(ctx,
-		`SELECT `+machineColumns+` FROM mcp_machines WHERE pod_name = $1`, podName))
+		`SELECT `+machineColumns+` FROM machines WHERE pod_name = $1`, podName))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPMachine{}, false, nil
 	}
@@ -322,7 +322,7 @@ func (d *pgMCPDB) GetMachine(ctx context.Context, podName string) (MCPMachine, b
 
 func (d *pgMCPDB) GetMachineByPodTokenHash(ctx context.Context, hash []byte) (MCPMachine, bool, error) {
 	m, err := scanMachine(d.q(ctx).QueryRow(ctx,
-		`SELECT `+machineColumns+` FROM mcp_machines WHERE pod_token_hash = $1`, hash))
+		`SELECT `+machineColumns+` FROM machines WHERE pod_token_hash = $1`, hash))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPMachine{}, false, nil
 	}
@@ -331,12 +331,12 @@ func (d *pgMCPDB) GetMachineByPodTokenHash(ctx context.Context, hash []byte) (MC
 
 func (d *pgMCPDB) ListActiveMachines(ctx context.Context, tokenID string) ([]MCPMachine, error) {
 	return collectMachines(d.q(ctx).Query(ctx,
-		`SELECT `+machineColumns+` FROM mcp_machines WHERE token_id = $1 AND `+activeMachine+
+		`SELECT `+machineColumns+` FROM machines WHERE token_id = $1 AND `+activeMachine+
 			` ORDER BY created_at`, tokenID))
 }
 
 func (d *pgMCPDB) ListActivePodNames(ctx context.Context) (map[string]bool, error) {
-	rows, err := d.q(ctx).Query(ctx, `SELECT pod_name FROM mcp_machines WHERE `+activeMachine)
+	rows, err := d.q(ctx).Query(ctx, `SELECT pod_name FROM machines WHERE `+activeMachine)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +354,7 @@ func (d *pgMCPDB) ListActivePodNames(ctx context.Context) (map[string]bool, erro
 
 func (d *pgMCPDB) RenewLease(ctx context.Context, podName string, until time.Time, touchTunnel bool, now time.Time) (MCPMachine, error) {
 	return d.updateMachine(ctx, `
-		UPDATE mcp_machines
+		UPDATE machines
 		SET lease_deadline = GREATEST(lease_deadline, LEAST($2::timestamptz, hard_deadline)),
 		    tunnel_seen_at = CASE WHEN $3::boolean THEN $4::timestamptz ELSE tunnel_seen_at END
 		WHERE pod_name = $1 AND `+activeMachine+`
@@ -363,7 +363,7 @@ func (d *pgMCPDB) RenewLease(ctx context.Context, podName string, until time.Tim
 
 func (d *pgMCPDB) MarkReady(ctx context.Context, podName string, now time.Time) (MCPMachine, error) {
 	return d.updateMachine(ctx, `
-		UPDATE mcp_machines
+		UPDATE machines
 		SET status = 'ready',
 		    ready_at = COALESCE(ready_at, $2::timestamptz),
 		    tunnel_seen_at = $2::timestamptz
@@ -376,8 +376,8 @@ func (d *pgMCPDB) FinishMachine(ctx context.Context, podName string, status MCPM
 		return MCPMachine{}, fmt.Errorf("FinishMachine: %q is not a terminal status", status)
 	}
 	return d.updateMachine(ctx, `
-		UPDATE mcp_machines
-		SET status = $2::text::mcp_machine_status_enum,
+		UPDATE machines
+		SET status = $2::text::machine_status_enum,
 		    finish_reason = $3::text,
 		    finished_at = $4::timestamptz
 		WHERE pod_name = $1 AND `+activeMachine+`
@@ -386,7 +386,7 @@ func (d *pgMCPDB) FinishMachine(ctx context.Context, podName string, status MCPM
 
 func (d *pgMCPDB) SetMachineNode(ctx context.Context, podName, node string) error {
 	_, err := d.q(ctx).Exec(ctx, `
-		UPDATE mcp_machines SET k8s_node = $2::text
+		UPDATE machines SET k8s_node = $2::text
 		WHERE pod_name = $1 AND k8s_node IS DISTINCT FROM $2::text
 	`, podName, node)
 	return err
@@ -394,7 +394,7 @@ func (d *pgMCPDB) SetMachineNode(ctx context.Context, podName, node string) erro
 
 func (d *pgMCPDB) LookupKeys(ctx context.Context, fingerprints []string) (map[string]MCPKeyBinding, error) {
 	rows, err := d.q(ctx).Query(ctx, `
-		SELECT pod_name, agent_key_fp, pod_key_fp FROM mcp_machines
+		SELECT pod_name, agent_key_fp, pod_key_fp FROM machines
 		WHERE `+activeMachine+`
 		  AND (agent_key_fp = ANY($1::text[]) OR pod_key_fp = ANY($1::text[]))
 	`, fingerprints)
@@ -429,7 +429,7 @@ func (d *pgMCPDB) WithClaimedMachines(ctx context.Context, fn func(ctx context.C
 	}
 	defer tx.Rollback(context.Background())
 	machines, err := collectMachines(tx.Query(ctx,
-		`SELECT `+machineColumns+` FROM mcp_machines WHERE `+activeMachine+` FOR UPDATE SKIP LOCKED`))
+		`SELECT `+machineColumns+` FROM machines WHERE `+activeMachine+` FOR UPDATE SKIP LOCKED`))
 	if err != nil {
 		return err
 	}

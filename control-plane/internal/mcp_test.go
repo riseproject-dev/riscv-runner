@@ -122,9 +122,9 @@ func TestMCPDB_Postgres(t *testing.T) {
 	db := dbi.(*pgMCPDB)
 
 	for _, q := range []string{
-		`DELETE FROM mcp_machines`,
-		`DELETE FROM mcp_tokens WHERE id <> 'placeholder'`,
-		`UPDATE mcp_tokens SET max_machines = 2 WHERE id = 'placeholder'`,
+		`DELETE FROM machines`,
+		`DELETE FROM tokens WHERE id <> 'placeholder'`,
+		`UPDATE tokens SET max_machines = 2 WHERE id = 'placeholder'`,
 	} {
 		if _, err := db.pool.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)

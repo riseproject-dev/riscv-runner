@@ -117,13 +117,13 @@ CREATE INDEX idx_install_events_entity       ON installation_events (entity_id, 
 
 ## MCP schemas
 
-The allocation service owns `mcp_tokens` and `mcp_machines`. Only the allocation service connects to them; the jumpbox and the RVM pods reach this state through its HTTP APIs. Apply this once per stage, replacing `mcp-prod` with `mcp-staging` for staging:
+The allocation service owns `tokens` and `machines`. Only the allocation service connects to them; the jumpbox and the RVM pods reach this state through its HTTP APIs. Apply this once per stage, replacing `mcp-prod` with `mcp-staging` for staging:
 
 ```sql
 CREATE SCHEMA "mcp-prod";
 SET search_path TO "mcp-prod";
 
-CREATE TABLE mcp_tokens (
+CREATE TABLE tokens (
     id            TEXT PRIMARY KEY,
     token_hash    BYTEA NOT NULL UNIQUE,          -- sha256 of the agent bearer token
     description   TEXT NOT NULL,
@@ -133,13 +133,13 @@ CREATE TABLE mcp_tokens (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TYPE mcp_machine_status_enum AS ENUM ('provisioning', 'ready', 'finished', 'failed');
+CREATE TYPE machine_status_enum AS ENUM ('provisioning', 'ready', 'finished', 'failed');
 
-CREATE TABLE mcp_machines (
+CREATE TABLE machines (
     pod_name          TEXT PRIMARY KEY,           -- riscv-runner-mcp[-staging]-<9 chars>, also the machine_id and SSH host name
-    token_id          TEXT NOT NULL REFERENCES mcp_tokens(id),
+    token_id          TEXT NOT NULL REFERENCES tokens(id),
     config            TEXT NOT NULL,
-    status            mcp_machine_status_enum NOT NULL,
+    status            machine_status_enum NOT NULL,
     agent_key_fp      TEXT NOT NULL UNIQUE,       -- SHA256:... fingerprint, any key type
     agent_public_key  TEXT NOT NULL,              -- authorized_keys line, type embedded
     pod_key_fp        TEXT NOT NULL UNIQUE,
@@ -155,10 +155,10 @@ CREATE TABLE mcp_machines (
     finish_reason     TEXT                        -- released | lease_expired | max_lifetime | pod_failed | no_capacity
 );
 
-CREATE INDEX idx_mcp_machines_active ON mcp_machines (status) WHERE status IN ('provisioning', 'ready');
+CREATE INDEX idx_machines_active ON machines (status) WHERE status IN ('provisioning', 'ready');
 
 -- Shared placeholder agent token (64 '0' characters) until token issuance exists.
-INSERT INTO mcp_tokens (id, token_hash, description, max_machines, max_lifetime)
+INSERT INTO tokens (id, token_hash, description, max_machines, max_lifetime)
 VALUES ('placeholder',
         sha256(convert_to(repeat('0', 64), 'UTF8')),
         'shared placeholder until token issuance exists',
