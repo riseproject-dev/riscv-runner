@@ -25,7 +25,7 @@ runs:
         SCW_SECRET_KEY: ${{ inputs.scw-secret-key }}
         SCW_REGION: ${{ inputs.region }}
       run: |
-        set -eux -o pipefail
+        set -euo pipefail
         while IFS='=' read -r name id; do
           name=${name//[[:space:]]/}
           id=${id//[[:space:]]/}
