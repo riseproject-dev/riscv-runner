@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 
-# Pinned versions for Dockerfile.ubuntu. Values are rewritten by
+# Pinned versions and targets for the shared base (Dockerfile.ubuntu) and the
+# workload images built on it (ci/). Values are rewritten by
 # scripts/update-versions.py; hashes must be updated by hand.
 
 variable "REGISTRY" {
@@ -108,17 +109,35 @@ variable "OS_ARGS" {
 # Filled in by docker/metadata-action on CI; empty for local builds.
 target "docker-metadata-action" {}
 
-group "default" {
-  targets = ["ubuntu"]
+# Restricts every target to one Ubuntu release, e.g. OS_VERSION=24.04.
+variable "OS_VERSION" {
+  default = ""
 }
 
-target "ubuntu" {
-  name       = "ubuntu-${replace(os, ".", "-")}"
-  matrix     = { os = keys(OS_ARGS) }
-  inherits   = ["docker-metadata-action"]
+group "default" {
+  targets = ["ci-ubuntu"]
+}
+
+# Shared base for every workload. Never pushed: the workload targets below
+# consume it through a `target:` context, so building them in one bake
+# invocation gives their images identical base layers.
+target "ubuntu-base" {
+  name       = "ubuntu-base-${replace(os, ".", "-")}"
+  matrix     = { os = OS_VERSION == "" ? keys(OS_ARGS) : [OS_VERSION] }
   context    = "."
   dockerfile = "Dockerfile.ubuntu"
   platforms  = ["linux/riscv64"]
   args       = merge(COMMON_ARGS, OS_ARGS[os], { OS_VERSION = os })
-  tags       = ["${REGISTRY}/runner/ubuntu-${os}:${TAG}"]
+}
+
+target "ci-ubuntu" {
+  name       = "ci-ubuntu-${replace(os, ".", "-")}"
+  matrix     = { os = OS_VERSION == "" ? keys(OS_ARGS) : [OS_VERSION] }
+  inherits   = ["docker-metadata-action"]
+  context    = "ci"
+  contexts   = { base = "target:ubuntu-base-${replace(os, ".", "-")}" }
+  dockerfile = "Dockerfile.ubuntu"
+  platforms  = ["linux/riscv64"]
+  args       = merge(COMMON_ARGS, OS_ARGS[os], { OS_VERSION = os })
+  tags       = ["${REGISTRY}/ci/ubuntu-${os}:${TAG}"]
 }
