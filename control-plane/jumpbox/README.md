@@ -18,7 +18,7 @@ The secrets live in Scaleway Secret Manager (project `03a2e06e-e7c1-45a6-9f05-77
 | Secret | Content |
 |---|---|
 | `rise-riscv-runner-jumpbox-host-keys` | Concatenated OpenSSH PEM host private keys |
-| `rise-riscv-runner-jumpbox-prod-mcp-token` | `riscv_runner_jb_...` token; its SHA-256 is the prod `MCP_JB_TOKEN_SHA256` |
+| `rise-riscv-runner-jumpbox-prod-mcp-token` | `riscv_runner_jb_...` token; the prod `mcp` reads the same secret |
 | `rise-riscv-runner-jumpbox-staging-mcp-token` | Same for staging |
 
 Every time the service starts, `jumpbox-fetch-secrets` downloads the latest enabled version of each into `/run/jumpbox`. That directory is tmpfs, readable only by root, removed when the service stops, and mounted read-only into the container. Plaintext secrets never hit disk.
@@ -34,7 +34,7 @@ The VM authenticates to Secret Manager with an API key stored in the server's `s
    echo "riscv_runner_jb_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"   # once per stage
    ```
 
-   If you recreate a secret, update its ID in `cloud-init.yaml`. Set the public line of `jumpbox_host_key.pub` as `MCP_JB_HOST_KEYS` in each GitHub environment (deploys derive `MCP_JB_TOKEN_SHA256` from the token secrets, so update their IDs in `deploy-control-plane.yml` too), and publish the public key on the website. Then delete the local files.
+   If you recreate a secret, update its ID in `cloud-init.yaml`. Set the public line of `jumpbox_host_key.pub` as `MCP_JB_HOST_KEYS` in each GitHub environment (`mcp` reads the token secrets itself, so update their IDs in `../serverless.yml` too), and publish the public key on the website. Then delete the local files.
 
 2. Fill in the `mcp` URLs in `/etc/jumpbox/jumpbox.env` inside `cloud-init.yaml`.
 
@@ -102,8 +102,8 @@ The service runs `jumpbox:prod`. The unit sets `AutoUpdate=registry`, and cloud-
 
 - Logs: `journalctl -u jumpbox`. Every line carries `stage=prod` or `stage=staging`.
 - A restart drops every tunnel and session on both stages; pods reconnect within seconds and agents retry.
-- Rotate a token or the host keys: add a new version in Secret Manager, then `systemctl restart jumpbox`. To change host keys without breaking pinned `known_hosts`, put the old and the new key together in the host-keys secret and in `MCP_JB_HOST_KEYS` until every machine allocated with the old key has ended.
-- Rotate the API key: run step 7 again (without the `server start`), `systemctl restart jumpbox` on the VM, then `scw iam api-key delete <old access key>`. List the keys with `scw iam api-key list bearer-id=<application id>`; that shows only access keys, never secrets.
+- Change a token, the host key or the API key: follow [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets). The jumpbox reads the newest enabled version of each secret when it starts, so a new value takes effect at `systemctl restart jumpbox`.
+- To change host keys without breaking pinned `known_hosts`, put the old and the new key together in the host-keys secret and in `MCP_JB_HOST_KEYS` until every machine allocated with the old key has ended.
 - cloud-init runs only on first boot. To change the configuration, edit the files on the VM, or recreate the server from the updated `cloud-init.yaml`.
 
 ## Container hardening

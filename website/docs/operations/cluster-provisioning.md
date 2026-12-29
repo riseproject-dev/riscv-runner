@@ -36,20 +36,24 @@ python scw.py control-plane create
 # 2. Add 3 bare-metal RISC-V runners.
 python scw.py runner create --control-plane <control-plane-name> 3
 
-# 3. Push kubeconfigs into GitHub Secrets. Replace `--env prod` with `--env staging`
-#    when targeting the staging cluster.
+# 3. Store the kubeconfigs. `scw.py` prints these commands with the right
+#    host and secret IDs; the ones below are for the prod cluster.
 SCW_QUERY='zone=fr-par-2 project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28'
 SELECT_HOST='.[] | select(.name == "<control-plane-name>") | .public_ip.address'
 HOST=$(scw instance server list $SCW_QUERY -o json | jq -r "$SELECT_HOST")
+umask 077 && T=$(mktemp -d -p /dev/shm)
 
-ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-app.conf \
-  | gh secret set K8S_KUBECONFIG --repo riseproject-dev/riscv-runner --env prod
+ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-app.conf > $T/gh-app
+scw secret version create 04c93d80-9ae9-4269-a089-f471dc88e5a5 data=@$T/gh-app disable-previous=true region=fr-par
 
-ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-deploy.conf \
-  | gh secret set K8S_KUBECONFIG --repo riseproject-dev/riscv-runner --env prod
+ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-deploy.conf > $T/gh-deploy
+scw secret version create a37829b7-3482-4615-86a2-745c8d740aab data=@$T/gh-deploy disable-previous=true region=fr-par
+gh secret set RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY --org riseproject-dev --visibility selected --repos riscv-runner < $T/gh-deploy
+
+rm -rf $T
 ```
 
-`gh-app` is the kubeconfig used at runtime by the `scheduler` container; it has `edit` access plus node list permission. `gh-deploy` is used by CI (the `K8S_KUBECONFIG` secret read by `deploy-runner.yml`); it has cluster-admin.
+`gh-app` is the kubeconfig used at runtime by the `scheduler` and `mcp` containers; it has `edit` access plus node list permission. They read it from Scaleway Secret Manager at startup, so deploy the control plane after storing it. `gh-deploy` is used by CI (`deploy-runner.yml`); it has cluster-admin. The [Secrets](secrets#inventory) page lists the secret IDs of both clusters.
 
 ## After provisioning
 
@@ -90,8 +94,10 @@ That query should return nothing. The device plugin patches only the `board` key
 
 RBAC is configured automatically by `scw.py control-plane create`. Two user identities matter:
 
-- **`gh-app`** — used by the scheduler container. `edit` access plus `nodes: list` for capacity checks.
-- **`gh-deploy`** — used by CI. `cluster-admin`. Stored in GitHub Secrets as `K8S_KUBECONFIG`.
+- **`gh-app`**: used by the `scheduler` and `mcp` containers. `edit` access plus `nodes: list` for capacity checks. Stored in Scaleway Secret Manager.
+- **`gh-deploy`**: used by CI. `cluster-admin`. Stored as the `RISCV_RUNNER_{STAGING,PROD}_K8S_KUBECONFIG_GH_DEPLOY` GitHub secret, with a copy in Secret Manager.
+
+Changing either one is covered in [Secrets](secrets#kubernetes).
 
 The device plugin has a ServiceAccount in `kube-system` with a ClusterRole granting `nodes: get, patch` (for labelling) and talks to the local kubelet via a Unix socket (no additional RBAC needed for device plugin registration).
 

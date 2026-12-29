@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,20 +104,23 @@ func TestAgeSeconds(t *testing.T) {
 	}
 }
 
-func TestLoadCIConfig_AllRequiredPresentProd(t *testing.T) {
-	env := map[string]string{
-		"PROD":                       "true",
+func ghfeEnv() map[string]string {
+	return map[string]string{
 		"PROD_URL":                   "https://prod",
 		"STAGING_URL":                "https://stg",
 		"POSTGRES_URL":               "postgres://x",
-		"K8S_KUBECONFIG":             "kube: yaml",
-		"LOGLEVEL":                   "DEBUG",
 		"TRACE_API_SECRET":           "tsec",
-		"GHAPP_WEBHOOK_SECRET":       "wsec",
+		"GHAPP_WEBHOOK_SECRET":       "old\nwsec\n",
 		"GHAPP_ORG_PRIVATE_KEY":      "okey",
 		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
 	}
-	cfg, err := LoadCIConfig(func(k string) string { return env[k] })
+}
+
+func TestLoadGHFEConfig_Prod(t *testing.T) {
+	env := ghfeEnv()
+	env["PROD"] = "true"
+	env["LOGLEVEL"] = "DEBUG"
+	cfg, err := LoadGHFEConfig(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -135,20 +139,14 @@ func TestLoadCIConfig_AllRequiredPresentProd(t *testing.T) {
 	if cfg.LogLevel != "DEBUG" {
 		t.Errorf("loglevel: %q", cfg.LogLevel)
 	}
+	if !slices.Equal(cfg.WebhookSecrets, []string{"old", "wsec"}) || !slices.Equal(cfg.TraceSecrets, []string{"tsec"}) {
+		t.Errorf("secrets: %q %q", cfg.WebhookSecrets, cfg.TraceSecrets)
+	}
 }
 
-func TestLoadCIConfig_StagingDefaults(t *testing.T) {
-	env := map[string]string{
-		"PROD_URL":                   "https://prod",
-		"STAGING_URL":                "https://stg",
-		"POSTGRES_URL":               "postgres://x",
-		"K8S_KUBECONFIG":             "kube: yaml",
-		"TRACE_API_SECRET":           "tsec",
-		"GHAPP_WEBHOOK_SECRET":       "wsec",
-		"GHAPP_ORG_PRIVATE_KEY":      "okey",
-		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
-	}
-	cfg, err := LoadCIConfig(func(k string) string { return env[k] })
+func TestLoadGHFEConfig_StagingDefaults(t *testing.T) {
+	env := ghfeEnv()
+	cfg, err := LoadGHFEConfig(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -166,28 +164,51 @@ func TestLoadCIConfig_StagingDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadCIConfig_MissingRequiredListed(t *testing.T) {
-	cfg, err := LoadCIConfig(func(string) string { return "" })
-	if err == nil {
-		t.Fatal("expected error")
+// Each binary must fail on the secrets it uses, and only on those.
+func TestLoadCIConfig_MissingListed(t *testing.T) {
+	none := func(string) string { return "" }
+	shared := []string{"POSTGRES_URL", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY"}
+	ghfeOnly := []string{"PROD_URL", "STAGING_URL", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET"}
+	schedulerOnly := []string{"K8S_KUBECONFIG"}
+
+	check := func(name string, err error, want, unwanted []string) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: expected error", name)
+		}
+		for _, k := range want {
+			if !strings.Contains(err.Error(), k) {
+				t.Errorf("%s: missing %q not mentioned: %v", name, k, err)
+			}
+		}
+		for _, k := range unwanted {
+			if strings.Contains(err.Error(), k) {
+				t.Errorf("%s: %q should not be required: %v", name, k, err)
+			}
+		}
 	}
+	cfg, err := LoadGHFEConfig(none)
+	check("ghfe", err, append(shared, ghfeOnly...), schedulerOnly)
 	if cfg.PostgresSchema != "" {
 		t.Errorf("cfg should be zero: %+v", cfg)
 	}
-	for _, k := range []string{"PROD_URL", "STAGING_URL", "POSTGRES_URL", "K8S_KUBECONFIG", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY"} {
-		if !strings.Contains(err.Error(), k) {
-			t.Errorf("missing key %q not mentioned: %v", k, err)
-		}
-	}
+	_, err = LoadSchedulerConfig(none)
+	check("scheduler", err, append(shared, schedulerOnly...), ghfeOnly)
 }
 
-func TestLoadCIConfigFromEnv_NoEnv(t *testing.T) {
-	// Unset every required var so the env-backed loader fails cleanly.
-	for _, k := range []string{"PROD_URL", "STAGING_URL", "POSTGRES_URL", "K8S_KUBECONFIG", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY", "PROD", "LOGLEVEL"} {
-		t.Setenv(k, "")
+func TestLoadSchedulerConfig(t *testing.T) {
+	env := map[string]string{
+		"POSTGRES_URL":               "postgres://x",
+		"K8S_KUBECONFIG":             "kube: yaml",
+		"GHAPP_ORG_PRIVATE_KEY":      "okey",
+		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
 	}
-	if _, err := LoadCIConfigFromEnv(); err == nil {
-		t.Fatal("expected error with empty env")
+	cfg, err := LoadSchedulerConfig(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if cfg.K8sKubeYAML != "kube: yaml" || cfg.GHAppOrgKey != "okey" || cfg.RunnerGroup == "" {
+		t.Errorf("cfg = %+v", cfg)
 	}
 }
 

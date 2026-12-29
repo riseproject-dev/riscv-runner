@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	cfg, err := internal.LoadCIConfigFromEnv()
+	cfg, err := internal.LoadGHFEConfig(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "init: "+err.Error())
 		os.Exit(2)
@@ -57,7 +57,8 @@ func main() {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	slog.Info("Starting server", "addr", srv.Addr)
+	slog.Info("Starting server", "addr", srv.Addr,
+		"webhook_secrets", len(cfg.WebhookSecrets), "trace_secrets", len(cfg.TraceSecrets))
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("server error", "err", err)
 		os.Exit(1)

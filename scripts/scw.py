@@ -1553,9 +1553,19 @@ def cmd_control_plane_create(args):
     print(result.stdout)
 
 
-    print(f"Run the following commands to update GitHub secrets:")
-    print(f"(set -o pipefail; ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-app.conf    | gh secret set K8S_KUBECONFIG_GH_APP    --repo riseproject-dev/riscv-runner --env {"staging" if staging else "prod"})")
-    print(f"(set -o pipefail; ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-deploy.conf | gh secret set K8S_KUBECONFIG_GH_DEPLOY --repo riseproject-dev/riscv-runner --env {"staging" if staging else "prod"})")
+    # Secret Manager IDs of the gh-app and gh-deploy kubeconfigs (website/docs/operations/secrets.md).
+    app_secret, deploy_secret = (
+        ("2aad52ac-1e47-43c5-b18d-72bf700e37d5", "a8b0d918-39fa-4c1a-827c-2849ac4d43e1") if staging
+        else ("04c93d80-9ae9-4269-a089-f471dc88e5a5", "a37829b7-3482-4615-86a2-745c8d740aab")
+    )
+    print("Run the following commands to store the kubeconfigs, then deploy the control plane:")
+    print("umask 077 && T=$(mktemp -d -p /dev/shm)")
+    print(f"ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-app.conf > $T/gh-app")
+    print(f"scw secret version create {app_secret} data=@$T/gh-app disable-previous=true region=fr-par")
+    print(f"ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-deploy.conf > $T/gh-deploy")
+    print(f"scw secret version create {deploy_secret} data=@$T/gh-deploy disable-previous=true region=fr-par")
+    print(f"gh secret set RISCV_RUNNER_{'STAGING' if staging else 'PROD'}_K8S_KUBECONFIG_GH_DEPLOY --org riseproject-dev --visibility selected --repos riscv-runner < $T/gh-deploy")
+    print("rm -rf $T")
 
     print(f"\n{'='*60}")
     print(f"Control plane {hostname} provisioned successfully")

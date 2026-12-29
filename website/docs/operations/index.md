@@ -13,7 +13,8 @@ For an architectural overview of what runs where, see the [Architecture](../arch
 ## Pages in this section
 
 - [Cluster Provisioning](cluster-provisioning): create and maintain Scaleway control planes and bare-metal RISC-V nodes with [`scripts/scw.py`](https://github.com/riseproject-dev/riscv-runner/blob/main/scripts/scw.py).
-- [Runbooks](runbooks): inspect database state, force pod cleanup, debug failed workers via the trace endpoints, and rotate secrets.
+- [Runbooks](runbooks): inspect database state, force pod cleanup, and debug failed workers via the trace endpoints.
+- [Secrets](secrets): where each secret lives, how the services read it from Scaleway Secret Manager, and how to change one.
 
 ## Deployments at a glance
 

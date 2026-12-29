@@ -116,11 +116,14 @@ On `workflow_job.in_progress`, the handler updates `status` to `running` and set
 |---|---|
 | `PROD` | `true` to use the `prod` schema and `*-prod` image tags, otherwise `staging` schema and `*-staging` tags |
 | `PROD_URL`, `STAGING_URL` | URL of the prod/staging ghfe; used by the staging proxy |
-| `POSTGRES_URL` | PostgreSQL connection string |
-| `GHAPP_WEBHOOK_SECRET` | Shared HMAC secret used by both apps |
-| `GHAPP_ORG_PRIVATE_KEY`, `GHAPP_PERSONAL_PRIVATE_KEY` | RSA private keys for the two GitHub Apps (PEM) |
-| `TRACE_API_SECRET` | Bearer token gating `/trace/*` |
+| `SECRET_MANAGER_API_KEY` | Scaleway API key, set by the deploy, that reads the secrets below from Secret Manager |
+| `POSTGRES_URL_SECRET_ID` | PostgreSQL connection string |
+| `GHAPP_WEBHOOK_SECRET_SECRET_ID` | Shared HMAC secret used by both apps |
+| `GHAPP_ORG_PRIVATE_KEY_SECRET_ID`, `GHAPP_PERSONAL_PRIVATE_KEY_SECRET_ID` | RSA private keys for the two GitHub Apps (PEM) |
+| `TRACE_API_SECRET_SECRET_ID` | Bearer token gating `/trace/*` |
 | `LOGLEVEL` | `DEBUG` / `INFO` / `WARN` / `ERROR` |
+
+Each `*_SECRET_ID` variable holds the Secret Manager ID of a secret, which `ghfe` reads once at startup. Every enabled version of the webhook and trace secrets is accepted, so either can be changed without an outage. See [Secrets](../operations/secrets).
 
 ## Related files
 

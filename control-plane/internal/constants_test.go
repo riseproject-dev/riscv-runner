@@ -3,7 +3,10 @@
 package internal
 
 import (
+	"context"
+	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,18 +30,84 @@ func TestEnv(t *testing.T) {
 	}
 }
 
-func TestEnv_RequiredLines(t *testing.T) {
-	vars := map[string]string{"TWO": " old \n\nnew\n", "BLANK": " \n"}
+// fakeSecrets is a SecretStore over a map of enabled versions, oldest first.
+type fakeSecrets map[string][]string
+
+func (f fakeSecrets) Latest(_ context.Context, id string) (string, error) {
+	if vs := f[id]; len(vs) > 0 {
+		return vs[len(vs)-1], nil
+	}
+	return "", errors.New("HTTP 404")
+}
+
+func (f fakeSecrets) Enabled(_ context.Context, id string) ([]string, error) {
+	if vs := f[id]; len(vs) > 0 {
+		return vs, nil
+	}
+	return nil, errors.New("HTTP 404")
+}
+
+func TestEnv_Secret(t *testing.T) {
+	vars := map[string]string{
+		"FROM_ENV":               "env-value",
+		"FROM_ENV_SECRET_ID":     "ignored",
+		"LINES":                  " old \n\nnew\n",
+		"ONE_SECRET_ID":          "id-one",
+		"TWO_SECRET_ID":          "id-two",
+		"PEM_SECRET_ID":          "id-pem",
+		"GONE_SECRET_ID":         "id-gone",
+		"BLANK_SECRET_ID":        "id-blank",
+		"SECRET_MANAGER_API_KEY": "key",
+		"SECRET_MANAGER_REGION":  "fr-par",
+		"UNRELATED_SECRET_ID":    "",
+	}
 	env := NewEnv(func(k string) string { return vars[k] })
-	if got := env.RequiredLines("TWO"); len(got) != 2 || got[0] != "old" || got[1] != "new" {
-		t.Errorf("RequiredLines = %q", got)
+	env.secrets = fakeSecrets{
+		"id-one":   {"v1\n"},
+		"id-two":   {"old", " new\n"},
+		"id-pem":   {"-----BEGIN-----\nabc\n-----END-----\n"},
+		"id-blank": {" \n"},
+	}
+	if got := env.Secret("FROM_ENV"); got != "env-value" {
+		t.Errorf("variable should win: %q", got)
+	}
+	if got := env.SecretValues("LINES"); !slices.Equal(got, []string{"old", "new"}) {
+		t.Errorf("lines = %q", got)
+	}
+	if got := env.Secret("ONE"); got != "v1" {
+		t.Errorf("ONE = %q", got)
+	}
+	if got := env.Secret("TWO"); got != "new" {
+		t.Errorf("Secret should return the newest version: %q", got)
+	}
+	if got := env.SecretValues("TWO"); !slices.Equal(got, []string{"old", "new"}) {
+		t.Errorf("SecretValues should return every enabled version: %q", got)
+	}
+	if got := env.Secret("PEM"); got != "-----BEGIN-----\nabc\n-----END-----" {
+		t.Errorf("inner newlines must survive: %q", got)
 	}
 	if env.Err() != nil {
-		t.Errorf("Err = %v", env.Err())
+		t.Fatalf("Err = %v", env.Err())
 	}
-	env.RequiredLines("BLANK")
-	if err := env.Err(); err == nil || !strings.Contains(err.Error(), "BLANK") {
-		t.Errorf("Err = %v, want BLANK missing", err)
+
+	env.Secret("GONE")
+	env.SecretValues("BLANK")
+	env.Secret("UNSET")
+	err := env.Err()
+	for _, want := range []string{"GONE (secret id-gone): HTTP 404", "BLANK (secret id-blank): empty value", "missing required env: UNSET"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Err = %v, want %q", err, want)
+		}
+	}
+}
+
+func TestEnv_SecretNeedsKey(t *testing.T) {
+	vars := map[string]string{"A_SECRET_ID": "a", "B_SECRET_ID": "b"}
+	env := NewEnv(func(k string) string { return vars[k] })
+	env.Secret("A")
+	env.Secret("B")
+	if err := env.Err(); err == nil || strings.Count(err.Error(), "SECRET_MANAGER_API_KEY") != 1 {
+		t.Errorf("Err = %v, want SECRET_MANAGER_API_KEY missing once", err)
 	}
 }
 
@@ -47,7 +116,7 @@ func TestLoadConfig_Stage(t *testing.T) {
 		"true": {"prod", "riscv-runner-ci-", "riscv-runner-mcp-"},
 		"":     {"staging", "riscv-runner-ci-staging-", "riscv-runner-mcp-staging-"},
 	} {
-		vars := map[string]string{"PROD": prod, "POSTGRES_URL": "p", "K8S_KUBECONFIG": "k"}
+		vars := map[string]string{"PROD": prod, "POSTGRES_URL": "p"}
 		env := NewEnv(func(k string) string { return vars[k] })
 		cfg := LoadConfig(env)
 		if env.Err() != nil || cfg.PostgresSchema != want[0] || cfg.Stage() != want[0] ||

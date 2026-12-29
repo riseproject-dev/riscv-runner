@@ -19,7 +19,7 @@ import (
 )
 
 func main() {
-	cfg, err := internal.LoadCIConfigFromEnv()
+	cfg, err := internal.LoadSchedulerConfig(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "init: "+err.Error())
 		os.Exit(2)
