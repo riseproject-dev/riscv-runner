@@ -29,10 +29,6 @@ write_files:
       SCW_REGION=fr-par
       # rise-riscv-runner-jumpbox-host-keys
       HOST_KEYS_SECRET_ID=16c1de7a-eaa6-4384-a27d-e320a8e69890
-      # rise-riscv-runner-jumpbox-prod-mcp-token
-      PROD_MCP_TOKEN_SECRET_ID=219fd116-ffce-45e3-8f07-717b7bd3d536
-      # rise-riscv-runner-jumpbox-staging-mcp-token
-      STAGING_MCP_TOKEN_SECRET_ID=f9996b47-e44c-44a5-a5b4-0a502bbb5d69
 
   - path: /usr/local/sbin/jumpbox-fetch-secrets
     permissions: "0755"
@@ -40,7 +36,7 @@ write_files:
       #!/bin/bash
       # SPDX-License-Identifier: MIT
       # Usage: jumpbox-fetch-secrets DIR
-      # Writes the latest enabled version of each jumpbox secret into DIR.
+      # Writes every enabled version of each jumpbox secret into DIR.
       set -euo pipefail
       dir=$1
       . /etc/jumpbox/secrets.env
@@ -51,15 +47,25 @@ write_files:
       key=$(curl -fsS --retry 5 --retry-all-errors --local-port 1-1024 \
           http://169.254.42.42/user_data/scw-secret-key)
 
-      fetch() {
+      get() {
           # The key goes through stdin so it never shows in the process list.
           printf 'X-Auth-Token: %s\n' "$key" | curl -fsS --retry 5 --retry-all-errors -H @- \
-              "https://api.scaleway.com/secret-manager/v1beta1/regions/$SCW_REGION/secrets/$1/versions/latest_enabled/access" \
-              | jq -er .data | base64 -d > "$dir/$2"
+              "https://api.scaleway.com/secret-manager/v1beta1/regions/$SCW_REGION/secrets/$1"
+      }
+
+      # Concatenates the enabled versions, oldest first: a host key rotation
+      # keeps the old and the new key enabled, and the jumpbox serves the first.
+      fetch() {
+          local revisions rev
+          revisions=$(get "$1/versions?status=enabled&page_size=100" \
+              | jq -er '[.versions[] | select(.status == "enabled") | .revision] | sort | .[]')
+          : > "$dir/$2"
+          for rev in $revisions; do
+              get "$1/versions/$rev/access" | jq -er .data | base64 -d >> "$dir/$2"
+              echo >> "$dir/$2"
+          done
       }
       fetch "$HOST_KEYS_SECRET_ID" host-keys
-      fetch "$PROD_MCP_TOKEN_SECRET_ID" prod-mcp-token
-      fetch "$STAGING_MCP_TOKEN_SECRET_ID" staging-mcp-token
 
   - path: /etc/containers/systemd/jumpbox.container
     permissions: "0644"
@@ -79,8 +85,6 @@ write_files:
       Network=host
       EnvironmentFile=/etc/jumpbox/jumpbox.env
       Environment=JUMPBOX_HOST_KEYS_PEM_FILE=/credentials/host-keys
-      Environment=JUMPBOX_PROD_MCP_TOKEN_FILE=/credentials/prod-mcp-token
-      Environment=JUMPBOX_STAGING_MCP_TOKEN_FILE=/credentials/staging-mcp-token
       Volume=/run/jumpbox:/credentials:ro
       ReadOnly=true
       NoNewPrivileges=true

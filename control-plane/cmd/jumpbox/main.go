@@ -46,7 +46,7 @@ func main() {
 
 	errs := make(chan error, len(cfg.Stages))
 	for i, st := range cfg.Stages {
-		srv := NewServer(cfg.HostKeys, NewMCPClient(st.MCPURL, st.MCPToken))
+		srv := NewServer(cfg.HostKeys, NewMCPClient(st.MCPURL, st.Name, cfg.HostKeys))
 		srv.Log = slog.With("stage", st.Name)
 		srv.Log.Info("Starting jumpbox", "addr", listeners[i].Addr().String(), "mcp_url", st.MCPURL, "host_keys", fps)
 		go func() {

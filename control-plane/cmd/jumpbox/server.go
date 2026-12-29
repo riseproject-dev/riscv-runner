@@ -62,8 +62,14 @@ func NewServer(hostKeys []ssh.Signer, lookup KeyLookup) *Server {
 		PublicKeyCallback:         s.checkKey,
 		VerifiedPublicKeyCallback: s.keyVerified,
 	}
+	// The first key of each type is the one served: AddHostKey would replace
+	// it with a later one. The others only sign key lookups.
+	served := map[string]bool{}
 	for _, k := range hostKeys {
-		s.sshConfig.AddHostKey(k)
+		if t := k.PublicKey().Type(); !served[t] {
+			served[t] = true
+			s.sshConfig.AddHostKey(k)
+		}
 	}
 	return s
 }
