@@ -1,0 +1,107 @@
+
+name: Deploy Control Plane to an Environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: The github environment to deploy to (prod, stagin)
+        type: string
+        required: true
+      scw-project-id:
+        type: string
+        required: false
+      scw-organization-id:
+        type: string
+        required: false
+      scw-region:
+        type: string
+        required: false
+    secrets:
+      scw-access-key:
+        required: true
+      scw-secret-key:
+        required: true
+      riscv-runner-sample-access-token:
+        required: true
+
+env:
+  SCW_DEFAULT_REGION: "fr-par"
+  SCW_DEFAULT_ORGANIZATION_ID: "8c39d2e3-0b0e-41fa-a8cf-29faf6da4579" # RISE
+  SCW_DEFAULT_PROJECT_ID: "03a2e06e-e7c1-45a6-9f05-775d813c2e28" # RISC-V Runners
+  PROD_URL: https://riseriscvrunnerappqdvknz9s-ghfe.functions.fnc.fr-par.scw.cloud
+  STAGING_URL: https://riseriscvrunnerappst73ndwr0w-ghfe.functions.fnc.fr-par.scw.cloud
+
+jobs:
+  deploy:
+    name: "deploy to ${{ inputs.environment }}"
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: ${{ github.workflow_ref }}-deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            control-plane
+            bin/check-health.py
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Tag ghfe image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/ghfe:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/ghfe:sha-${{ github.sha }}
+
+      - name: Tag scheduler image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/scheduler:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/scheduler:sha-${{ github.sha }}
+
+      - name: Tag mcp image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
+
+      - name: Tag jumpbox image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/jumpbox:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
+
+      # SCW_SECRET_KEY is also the one secret the containers get: they read
+      # the others from Secret Manager with it.
+      - name: Deploy to Scaleway
+        working-directory: control-plane
+        run: npm ci && npx serverless deploy --stage=${{ inputs.environment }}
+        env:
+          SCW_SECRET_KEY: ${{ secrets.scw-secret-key }}
+          MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
+          MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
+          MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
+
+      - name: Health check
+        working-directory: control-plane
+        run: python3 ./bin/check-health.py ${{ case(inputs.environment == 'staging', '--staging', '') }}
+
+      - name: Trigger sample workflow
+        env:
+          GH_TOKEN: ${{ secrets.riscv-runner-sample-access-token }}
+          GH_REPO: riseproject-${{ case(inputs.environment == 'staging', 'staging', 'dev') }}/riscv-runner-sample
+          GH_WORKFLOW: ci.yml
+        run: |
+          gh workflow run ${GH_WORKFLOW} --repo ${GH_REPO}
+          sleep 5
+          gh run watch $(gh run list --repo ${GH_REPO} --workflow ${GH_WORKFLOW} --limit 1 --json databaseId --jq '.[0].databaseId') --repo ${GH_REPO} --interval 300 --exit-status

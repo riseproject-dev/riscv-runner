@@ -1,0 +1,128 @@
+
+name: Deploy Runner to an Environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: The github environment to deploy to (prod, stagin)
+        type: string
+        required: true
+      scw-project-id:
+        type: string
+        required: false
+      scw-organization-id:
+        type: string
+        required: false
+      scw-region:
+        type: string
+        required: false
+      kubeconfig-gh-deploy-secret:
+        type: string
+        required: true
+    secrets:
+      scw-access-key:
+        required: true
+      scw-secret-key:
+        required: true
+      riscv-runner-sample-access-token:
+        required: true
+
+env:
+  SCW_DEFAULT_REGION: "fr-par"
+  SCW_DEFAULT_ORGANIZATION_ID: "8c39d2e3-0b0e-41fa-a8cf-29faf6da4579" # RISE
+  SCW_DEFAULT_PROJECT_ID: "03a2e06e-e7c1-45a6-9f05-775d813c2e28" # RISC-V Runners
+
+
+jobs:
+  deploy:
+    name: "deploy to ${{ inputs.environment }}"
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: ${{ github.workflow_ref }}-deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Login to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Tag ci/ubuntu-24.04 image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/ci/ubuntu-24.04:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/ci/ubuntu-24.04:sha-${{ github.sha }}
+
+      - name: Tag ci/ubuntu-26.04 image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/ci/ubuntu-26.04:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/ci/ubuntu-26.04:sha-${{ github.sha }}
+
+      - name: Tag mcp/ubuntu-24.04 image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp/ubuntu-24.04:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/mcp/ubuntu-24.04:sha-${{ github.sha }}
+
+      - name: Tag mcp/ubuntu-26.04 image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/mcp/ubuntu-26.04:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/mcp/ubuntu-26.04:sha-${{ github.sha }}
+
+      - name: Tag device-plugin image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/device-plugin:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
+
+      - name: Set up Scaleway CLI
+        uses: scaleway/action-scw@2e34a1eb35cf3cac627f24643a101fea269cbd83 # v0
+        with:
+          save-config: true
+          access-key: ${{ secrets.scw-access-key }}
+          secret-key: ${{ secrets.scw-secret-key }}
+          default-organization-id: ${{ inputs.scw-organization-id || env.SCW_DEFAULT_ORGANIZATION_ID }}
+          default-project-id: ${{ inputs.scw-project-id || env.SCW_DEFAULT_PROJECT_ID }}
+
+      - name: Set up kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          scw secret version access ${{ inputs.kubeconfig-gh-deploy-secret }} region=${{ inputs.scw-region || env.SCW_DEFAULT_REGION }} revision=latest_enabled raw=true > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Apply device-plugin DaemonSet
+        env:
+          TAG: ${{ inputs.environment }}
+        run: |
+          envsubst < runner/device-plugin/k8s-ds-device-plugin.yaml | kubectl apply -f -
+          kubectl rollout restart daemonset/rise-riscv-runner-device-plugin -n kube-system
+
+      - name: Rollout Restart
+        run: |
+          while ! kubectl rollout status daemonset/rise-riscv-runner-device-plugin -n kube-system --timeout=5m 2>/dev/null; do
+            kubectl get pods -o wide -n kube-system \
+              -l app.kubernetes.io/name=riscv-runner-device-plugin \
+              -l app.kubernetes.io/component=device-plugin \
+              -L riseproject.dev/provider -L riseproject.dev/board \
+              --sort-by=.spec.nodeName 2>/dev/null
+          done
+
+      - name: Trigger sample workflow
+        env:
+          GH_TOKEN: ${{ secrets.riscv-runner-sample-access-token }}
+          GH_REPO: riseproject-${{ case(inputs.environment == 'staging', 'staging', 'dev') }}/riscv-runner-sample
+          GH_WORKFLOW: ci.yml
+        run: |
+          gh workflow run ${GH_WORKFLOW} --repo ${GH_REPO}
+          sleep 5
+          gh run watch $(gh run list --repo ${GH_REPO} --workflow ${GH_WORKFLOW} --limit 1 --json databaseId --jq '.[0].databaseId') --repo ${GH_REPO} --interval 300 --exit-status
