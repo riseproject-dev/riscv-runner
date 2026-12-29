@@ -12,7 +12,7 @@ Where each secret lives, how the services get it, and how to change one.
 
 Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the source of truth. `ghfe`, `scheduler` and `mcp` read it themselves:
 
-1. The deploy job gives each container one secret: the Scaleway API key in the `RISCV_RUNNER_SCW_SECRET_KEY` GitHub secret, as `SECRET_MANAGER_API_KEY`. It is the key the job itself deploys with.
+1. The deploy job gives each container one secret: the Scaleway API key in the `SCW_SECRET_KEY` GitHub secret, as `SECRET_MANAGER_API_KEY`. It is the key the job itself deploys with.
 2. The secrets a container must read are named by ID in plain variables (`POSTGRES_URL_SECRET_ID` and so on, in [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)).
 3. At startup, each binary reads the secrets it uses, and only those. If one cannot be read, the binary exits, the deploy fails, and the previous version keeps serving.
 
@@ -46,7 +46,7 @@ GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only),
 
 | GitHub secret | Secret Manager copy (ID) | Used by |
 |---|---|---|
-| `RISCV_RUNNER_SCW_SECRET_KEY` | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`) | the control-plane deploy, which also gives it to the containers |
+| `SCW_SECRET_KEY` | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`) | the control-plane deploy, which also gives it to the containers |
 | `RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY` | `rise-riscv-runner-kubeconfig-staging-gh-deploy` (`a8b0d918-39fa-4c1a-827c-2849ac4d43e1`) | staging device-plugin deploy |
 | `RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY` | `rise-riscv-runner-kubeconfig-gh-deploy` (`a37829b7-3482-4615-86a2-745c8d740aab`) | prod device-plugin deploy |
 | `RISEPROJECT_GHA_TESTING_APP_CLIENT_ID`, `RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY` | none | `deploy-runner.yml` (`test-runner`): GitHub App with `administration: write` on this repository, to register the smoke-test runner |
@@ -249,13 +249,19 @@ Do the whole section for one cluster, then again for the other.
 1. Choose the cluster. For staging:
 
    ```bash
-   CP_NAME=riscv-runner-control-plane-staging-0 APP_SECRET=2aad52ac-1e47-43c5-b18d-72bf700e37d5 DEPLOY_SECRET=a8b0d918-39fa-4c1a-827c-2849ac4d43e1 GH_SECRET=RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY
+   CP_NAME=riscv-runner-control-plane-staging-0
+   APP_SECRET=2aad52ac-1e47-43c5-b18d-72bf700e37d5
+   DEPLOY_SECRET=a8b0d918-39fa-4c1a-827c-2849ac4d43e1
+   GH_SECRET=RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY
    ```
 
    For prod:
 
    ```bash
-   CP_NAME=riscv-runner-control-plane-0 APP_SECRET=04c93d80-9ae9-4269-a089-f471dc88e5a5 DEPLOY_SECRET=a37829b7-3482-4615-86a2-745c8d740aab GH_SECRET=RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY
+   CP_NAME=riscv-runner-control-plane-0
+   APP_SECRET=04c93d80-9ae9-4269-a089-f471dc88e5a5
+   DEPLOY_SECRET=a37829b7-3482-4615-86a2-745c8d740aab
+   GH_SECRET=RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY
    ```
 
 2. Find its control plane. It prints an IP address:
@@ -270,19 +276,10 @@ Do the whole section for one cluster, then again for the other.
    STAMP=$(date -u +%Y%m%d%H%M); echo $STAMP
    ```
 
-4. Define `$K`: `kubectl` run as the cluster administrator, on the control plane:
-
-   ```bash
-   K="ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf"
-   ```
-
 5. Save the current kubeconfigs, to check at the end that they are refused:
 
    ```bash
    scw secret version access $APP_SECRET revision=latest_enabled raw=true region=fr-par > gh-app.old
-   ```
-
-   ```bash
    scw secret version access $DEPLOY_SECRET revision=latest_enabled raw=true region=fr-par > gh-deploy.old
    ```
 
@@ -290,9 +287,6 @@ Do the whole section for one cluster, then again for the other.
 
    ```bash
    ssh root@$CP kubeadm kubeconfig user --client-name=gh-app-$STAMP > gh-app.new
-   ```
-
-   ```bash
    ssh root@$CP kubeadm kubeconfig user --client-name=gh-deploy-$STAMP > gh-deploy.new
    ```
 
@@ -305,28 +299,16 @@ Do the whole section for one cluster, then again for the other.
 8. Give the new users their rights. The old users keep theirs for now:
 
    ```bash
-   $K set subject clusterrolebinding gh-app-edit-binding --user=gh-app-$STAMP
-   ```
-
-   ```bash
-   $K set subject clusterrolebinding gh-app-node-reader-binding --user=gh-app-$STAMP
-   ```
-
-   ```bash
-   $K set subject clusterrolebinding gh-deploy-cluster-admin-binding --user=gh-deploy-$STAMP
+   ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-app-edit-binding --user=gh-app-$STAMP
+   ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-app-node-reader-binding --user=gh-app-$STAMP
+   ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-deploy-cluster-admin-binding --user=gh-deploy-$STAMP
    ```
 
 9. Check the new kubeconfigs. Each of these must print `yes`:
 
    ```bash
    kubectl --kubeconfig gh-app.new auth can-i create pods
-   ```
-
-   ```bash
    kubectl --kubeconfig gh-app.new auth can-i list nodes
-   ```
-
-   ```bash
    kubectl --kubeconfig gh-deploy.new auth can-i '*' '*'
    ```
 
@@ -334,13 +316,7 @@ Do the whole section for one cluster, then again for the other.
 
     ```bash
     scw secret version create $APP_SECRET data=@gh-app.new region=fr-par
-    ```
-
-    ```bash
     scw secret version create $DEPLOY_SECRET data=@gh-deploy.new region=fr-par
-    ```
-
-    ```bash
     gh secret set $GH_SECRET --org riseproject-dev --visibility selected --repos riscv-runner < gh-deploy.new
     ```
 
@@ -353,24 +329,15 @@ Do the whole section for one cluster, then again for the other.
 12. Take the rights away from the old users: each binding is replaced by one that names the new user only:
 
     ```bash
-    $K create clusterrolebinding gh-app-edit-binding --clusterrole=edit --user=gh-app-$STAMP --dry-run=client -o yaml | $K replace -f -
-    ```
-
-    ```bash
-    $K create clusterrolebinding gh-app-node-reader-binding --clusterrole=gh-app-node-reader --user=gh-app-$STAMP --dry-run=client -o yaml | $K replace -f -
-    ```
-
-    ```bash
-    $K create clusterrolebinding gh-deploy-cluster-admin-binding --clusterrole=cluster-admin --user=gh-deploy-$STAMP --dry-run=client -o yaml | $K replace -f -
+    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-app-edit-binding --clusterrole=edit --user=gh-app-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
+    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-app-node-reader-binding --clusterrole=gh-app-node-reader --user=gh-app-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
+    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-deploy-cluster-admin-binding --clusterrole=cluster-admin --user=gh-deploy-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
     ```
 
 13. Put the new names in `/etc/kubernetes/clusterroles.yml` too, so that applying that file again does not bring the old users back. The second command must print three lines:
 
     ```bash
     ssh root@$CP "sed -i -E 's/name: gh-(app|deploy)(-[0-9]+)?\$/name: gh-\1-$STAMP/' /etc/kubernetes/clusterroles.yml"
-    ```
-
-    ```bash
     ssh root@$CP grep -n "name: gh-.*-$STAMP" /etc/kubernetes/clusterroles.yml
     ```
 
@@ -378,9 +345,6 @@ Do the whole section for one cluster, then again for the other.
 
     ```bash
     kubectl --kubeconfig gh-app.old auth can-i create pods
-    ```
-
-    ```bash
     kubectl --kubeconfig gh-deploy.old auth can-i '*' '*'
     ```
 
@@ -388,17 +352,8 @@ Do the whole section for one cluster, then again for the other.
 
     ```bash
     scw secret version list $APP_SECRET region=fr-par
-    ```
-
-    ```bash
     scw secret version delete $APP_SECRET revision=<number> region=fr-par
-    ```
-
-    ```bash
     scw secret version list $DEPLOY_SECRET region=fr-par
-    ```
-
-    ```bash
     scw secret version delete $DEPLOY_SECRET revision=<number> region=fr-par
     ```
 
@@ -804,7 +759,7 @@ It lets the jumpbox VM read its tokens and host key. It lives in the VM's user-d
 
 ## Scaleway API key
 
-The key in `RISCV_RUNNER_SCW_SECRET_KEY`. The deploy runs with it and gives it to the containers, which read Secret Manager with it. Scaleway accepts several keys per application, so the old one works until it is deleted.
+The key in `SCW_SECRET_KEY`. The deploy runs with it and gives it to the containers, which read Secret Manager with it. Scaleway accepts several keys per application, so the old one works until it is deleted.
 
 1. List the current keys of the CI application. Note the value in the `ACCESS KEY` column of each line: these are the old keys.
 
@@ -825,7 +780,7 @@ The key in `RISCV_RUNNER_SCW_SECRET_KEY`. The deploy runs with it and gives it t
    ```
 
    ```bash
-   gh secret set RISCV_RUNNER_SCW_SECRET_KEY --org riseproject-dev --visibility selected --repos riscv-runner < scw-key.new
+   gh secret set SCW_SECRET_KEY --org riseproject-dev --visibility selected --repos riscv-runner < scw-key.new
    ```
 
 4. [Deploy](#deploy). The run uses the new key and gives it to the containers. **Do not go on unless the run is green**: a container that still holds a deleted key cannot restart.
@@ -937,7 +892,7 @@ The service is still up: Scaleway keeps the previous version serving. It does so
    |---|---|---|
    | `unreadable secrets: X (secret <id>): ... HTTP 404` | The secret has no enabled version, or the ID in `serverless.yml` is wrong | Store a version, or fix the ID |
    | `unreadable secrets: ... HTTP 403` | The CI application may not read Secret Manager | Give it back its policy ([One-time setup](#one-time-setup), step 1) |
-   | `unreadable secrets: ... HTTP 401` | The key in `RISCV_RUNNER_SCW_SECRET_KEY` was deleted or has expired | Change it ([Scaleway API key](#scaleway-api-key)) |
+   | `unreadable secrets: ... HTTP 401` | The key in `SCW_SECRET_KEY` was deleted or has expired | Change it ([Scaleway API key](#scaleway-api-key)) |
    | `missing required env: ...` | A variable is not set in `serverless.yml` or in the workflow | Set it |
    | `init gh:`, `init k8s:`, `init db:` | The newest version of that secret is malformed | Delete that version (below), then redo the section that created it |
 
