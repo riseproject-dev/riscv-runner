@@ -463,11 +463,9 @@ jobs:
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
       - name: Set up kubeconfig
-        env:
-          K8S_KUBECONFIG: ${{ secrets.RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY }}
         run: |
           mkdir -p ~/.kube
-          printf '%s\n' "$K8S_KUBECONFIG" > ~/.kube/config
+          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
@@ -551,11 +549,9 @@ jobs:
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
       - name: Set up kubeconfig
-        env:
-          K8S_KUBECONFIG: ${{ secrets.RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY }}
         run: |
           mkdir -p ~/.kube
-          printf '%s\n' "$K8S_KUBECONFIG" > ~/.kube/config
+          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
