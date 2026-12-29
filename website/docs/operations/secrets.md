@@ -252,7 +252,6 @@ Do the whole section for one cluster, then again for the other.
    CP_NAME=riscv-runner-control-plane-staging-0
    APP_SECRET=2aad52ac-1e47-43c5-b18d-72bf700e37d5
    DEPLOY_SECRET=a8b0d918-39fa-4c1a-827c-2849ac4d43e1
-   GH_SECRET=RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY
    ```
 
    For prod:
@@ -261,7 +260,6 @@ Do the whole section for one cluster, then again for the other.
    CP_NAME=riscv-runner-control-plane-0
    APP_SECRET=04c93d80-9ae9-4269-a089-f471dc88e5a5
    DEPLOY_SECRET=a37829b7-3482-4615-86a2-745c8d740aab
-   GH_SECRET=RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY
    ```
 
 2. Find its control plane. It prints an IP address:
@@ -317,7 +315,6 @@ Do the whole section for one cluster, then again for the other.
     ```bash
     scw secret version create $APP_SECRET data=@gh-app.new region=fr-par
     scw secret version create $DEPLOY_SECRET data=@gh-deploy.new region=fr-par
-    gh secret set $GH_SECRET --org riseproject-dev --visibility selected --repos riscv-runner < gh-deploy.new
     ```
 
 11. [Deploy](#deploy). `scheduler` and `mcp` now use the new `gh-app` kubeconfig:

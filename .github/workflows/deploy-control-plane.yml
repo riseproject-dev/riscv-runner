@@ -23,6 +23,9 @@ permissions:
 env:
   PROD_URL: https://riseriscvrunnerappqdvknz9s-ghfe.functions.fnc.fr-par.scw.cloud
   STAGING_URL: https://riseriscvrunnerappst73ndwr0w-ghfe.functions.fnc.fr-par.scw.cloud
+  SCW_DEFAULT_REGION: "fr-par"
+  SCW_DEFAULT_ORGANIZATION_ID: "8c39d2e3-0b0e-41fa-a8cf-29faf6da4579" # RISE
+  SCW_DEFAULT_PROJECT_ID: "03a2e06e-e7c1-45a6-9f05-775d813c2e28" # RISC-V Runners
 
 jobs:
   test:

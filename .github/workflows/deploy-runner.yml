@@ -24,6 +24,9 @@ permissions:
 
 env:
   KUBERNETES_VERSION: v1.35.9
+  SCW_DEFAULT_REGION: "fr-par"
+  SCW_DEFAULT_ORGANIZATION_ID: "8c39d2e3-0b0e-41fa-a8cf-29faf6da4579" # RISE
+  SCW_DEFAULT_PROJECT_ID: "03a2e06e-e7c1-45a6-9f05-775d813c2e28" # RISC-V Runners
 
 jobs:
   setup:
@@ -462,10 +465,21 @@ jobs:
             -t ghcr.io/${{ github.repository }}/device-plugin:staging \
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
+      - name: Set up Scaleway CLI
+        uses: scaleway/action-scw@2e34a1eb35cf3cac627f24643a101fea269cbd83 # v0
+        with:
+          save-config: true
+          access-key: ${{ secrets.SCW_ACCESS_KEY }}
+          secret-key: ${{ secrets.SCW_SECRET_KEY }}
+          default-project-id: ${{ env.SCW_DEFAULT_PROJECT_ID }}
+          default-organization-id: ${{ env.SCW_DEFAULT_ORGANIZATION_ID }}
+
       - name: Set up kubeconfig
+        env:
+          KUBECONFIG_GH_DEPLOY_SECRET: a8b0d918-39fa-4c1a-827c-2849ac4d43e1 # rise-riscv-runner-kubeconfig-staging-gh-deploy
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
+          scw secret version access ${{ env.KUBECONFIG_GH_DEPLOY_SECRET}} revision=latest_enabled region=fr-par > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
@@ -548,10 +562,21 @@ jobs:
             -t ghcr.io/${{ github.repository }}/device-plugin:prod \
             ghcr.io/${{ github.repository }}/device-plugin:sha-${{ github.sha }}
 
+      - name: Set up Scaleway CLI
+        uses: scaleway/action-scw@2e34a1eb35cf3cac627f24643a101fea269cbd83 # v0
+        with:
+          save-config: true
+          access-key: ${{ secrets.SCW_ACCESS_KEY }}
+          secret-key: ${{ secrets.SCW_SECRET_KEY }}
+          default-project-id: ${{ env.SCW_DEFAULT_PROJECT_ID }}
+          default-organization-id: ${{ env.SCW_DEFAULT_ORGANIZATION_ID }}
+
       - name: Set up kubeconfig
+        env:
+          KUBECONFIG_GH_DEPLOY_SECRET: a37829b7-3482-4615-86a2-745c8d740aab # rise-riscv-runner-kubeconfig-gh-deploy
         run: |
           mkdir -p ~/.kube
-          echo "${{ secrets.K8S_KUBECONFIG_GH_DEPLOY }}" > ~/.kube/config
+          scw secret version access ${{ env.KUBECONFIG_GH_DEPLOY_SECRET}} revision=latest_enabled region=fr-par > ~/.kube/config
           chmod 600 ~/.kube/config
 
       - name: Apply device-plugin DaemonSet
