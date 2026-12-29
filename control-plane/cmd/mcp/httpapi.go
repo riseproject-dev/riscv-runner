@@ -3,11 +3,18 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
@@ -15,6 +22,8 @@ import (
 const (
 	maxLookupFingerprints = 256
 	maxAPIBody            = 64 << 10
+	maxLookupClockSkew    = 5 * time.Minute
+	maxLookupSignatures   = 8
 )
 
 func (a *App) Routes() http.Handler {
@@ -61,16 +70,61 @@ type lookupResponse struct {
 	Keys map[string]internal.MCPKeyBinding `json:"keys"`
 }
 
+// lookupSigningInput must match the jumpbox. The prefix keeps the signature
+// apart from the SSH handshake ones made with the same key.
+func lookupSigningInput(stage, timestamp string, body []byte) []byte {
+	return fmt.Appendf(nil, "rise-riscv-runner-jb-lookup\n%s\n%s\n%s", stage, timestamp, body)
+}
+
+// signedByJumpbox reports whether a jumpbox host key signed this stage, a
+// recent timestamp and the body. The jumpbox signs with every host key it
+// holds; one trusted signature is enough.
+func (a *App) signedByJumpbox(r *http.Request, body []byte) bool {
+	timestamp := r.Header.Get("X-Jumpbox-Timestamp")
+	unix, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil || a.Now().Sub(time.Unix(unix, 0)).Abs() > maxLookupClockSkew {
+		return false
+	}
+	sigs := r.Header.Values("X-Jumpbox-Signature")
+	if len(sigs) > maxLookupSignatures {
+		return false
+	}
+	msg := lookupSigningInput(a.Config.Stage(), timestamp, body)
+	// Every signature is checked against every key, with no early exit, so
+	// timing does not reveal which one matched.
+	ok := false
+	for _, encoded := range sigs {
+		raw, err := base64.StdEncoding.DecodeString(encoded)
+		var sig ssh.Signature
+		// Verify would accept SHA-1 ssh-rsa signatures.
+		if err != nil || ssh.Unmarshal(raw, &sig) != nil || sig.Format == ssh.KeyAlgoRSA {
+			continue
+		}
+		for _, line := range a.Config.JBHostKeys {
+			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+			if err == nil && key.Verify(msg, &sig) == nil {
+				ok = true
+			}
+		}
+	}
+	return ok
+}
+
 // handleLookup serves the jumpbox key lookup. The jumpbox fails closed on any non-200, so errors
 // here only ever deny access.
 func (a *App) handleLookup(w http.ResponseWriter, r *http.Request) {
-	tok := bearerToken(r)
-	if tok == "" || !a.Config.acceptsJBToken(tok) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAPIBody))
+	if err != nil {
+		http.Error(w, "malformed request", http.StatusBadRequest)
+		return
+	}
+	if !a.signedByJumpbox(r, body) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var req lookupRequest
-	if !decodeBody(w, r, &req) {
+	if json.Unmarshal(body, &req) != nil {
+		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
 	if len(req.Fingerprints) == 0 || len(req.Fingerprints) > maxLookupFingerprints {

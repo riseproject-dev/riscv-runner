@@ -3,7 +3,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"fmt"
 	"net"
 	"strconv"
@@ -20,8 +19,6 @@ type Config struct {
 	internal.Config
 
 	KeyType string
-	// The old and the new token are both accepted while it is being changed.
-	JBTokenHashes [][]byte
 	// JBHostKeys are authorized_keys lines without comment.
 	JBHostKeys  []string
 	JBHost      string
@@ -59,7 +56,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		MachineConfigs: internal.MCPMachineConfigs,
 	}
 	cfg.LoadKube(env)
-	jbTokens := env.SecretValues("MCP_JB_TOKEN")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -68,9 +64,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if err := validateKeyType(cfg.KeyType); err != nil {
 		return Config{}, fmt.Errorf("MCP_SSH_KEY_TYPE: %w", err)
-	}
-	for _, tok := range jbTokens {
-		cfg.JBTokenHashes = append(cfg.JBTokenHashes, hashToken(tok))
 	}
 	var err error
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {
@@ -86,17 +79,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	cfg.RunnerImage = runnerImage
 	return cfg, nil
-}
-
-// acceptsJBToken compares against every hash, so timing does not reveal
-// which one matched.
-func (c Config) acceptsJBToken(tok string) bool {
-	h := hashToken(tok)
-	ok := 0
-	for _, want := range c.JBTokenHashes {
-		ok |= subtle.ConstantTimeCompare(h, want)
-	}
-	return ok == 1
 }
 
 // parseHostKeys accepts one authorized_keys line per key and normalises

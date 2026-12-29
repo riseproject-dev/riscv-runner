@@ -19,7 +19,7 @@ Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the sourc
 What follows from this:
 
 - **A new value reaches a service at its next deploy**, not before. Changing a secret is always: store the new value, deploy.
-- **Three secrets accept an old and a new value together**: the webhook secret, the trace secret and the jumpbox token. The binaries accept every enabled version of these, so the other side (GitHub, the jumpbox, operators) can switch without an outage. For every other secret the binaries read the newest enabled version, and the issuing system (GitHub, PostgreSQL, Kubernetes, Scaleway) is what accepts old and new together.
+- **Three secrets accept an old and a new value together**: the webhook secret, the trace secret and the jumpbox host key. The binaries read every enabled version of these, so the other side (GitHub, operators, MCP pods and agents) can switch without an outage. For every other secret the binaries read the newest enabled version, and the issuing system (GitHub, PostgreSQL, Kubernetes, Scaleway) is what accepts old and new together.
 - **A version left enabled is a value left valid.** Every change ends by deleting the old versions, so that each secret holds exactly one.
 - **A cold start needs Secret Manager.** If it is down, a container that starts (after a deploy, or `ghfe` scaling up from zero) fails until it is back. Running instances are not affected.
 - **The containers hold the key that deploys them.** It can read every secret of the project and change the containers. A key of their own, limited to reading Secret Manager, is not in place yet.
@@ -38,8 +38,6 @@ Read by the services at startup:
 | PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp` | Scaleway Managed Database |
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
-| Jumpbox token, staging | `rise-riscv-runner-jumpbox-staging-mcp-token` (`f9996b47-e44c-44a5-a5b4-0a502bbb5d69`) | staging `mcp`, the jumpbox | a random value |
-| Jumpbox token, prod | `rise-riscv-runner-jumpbox-prod-mcp-token` (`219fd116-ffce-45e3-8f07-717b7bd3d536`) | prod `mcp`, the jumpbox | a random value |
 | Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
@@ -532,7 +530,7 @@ Bearer token of the `/trace/*` endpoints of `ghfe`. Operators read it from Secre
 
 ## Jumpbox
 
-The jumpbox VM holds three credentials: the tokens it presents to `mcp`, its SSH host key, and the Scaleway API key it reads the first two with. It reads them when its service starts, so each change ends with a restart. A restart drops the tunnels, and MCP pods reconnect within seconds.
+The jumpbox VM holds two credentials: its SSH host key, and the Scaleway API key it reads the first with. It reads them when its service starts, so each change ends with a restart. A restart drops the tunnels, and MCP pods reconnect within seconds.
 
 Every part below needs the address of the jumpbox. It prints an IP address:
 
@@ -540,83 +538,11 @@ Every part below needs the address of the jumpbox. It prints an IP address:
 JUMPBOX=$(scw instance server list zone=fr-par-2 name=riscv-runner-jumpbox -o json | jq -r '.[0].public_ip.address'); echo $JUMPBOX
 ```
 
-### Tokens
-
-The jumpbox presents its stage's token to `mcp`, which accepts the old and the new one until the jumpbox has restarted. Do steps 1 to 3 without a pause: a jumpbox that restarts on its own between steps 2 and 3 would present a token `mcp` does not know yet.
-
-1. Generate the new tokens:
-
-   ```bash
-   echo -n "riscv_runner_jb_$(openssl rand -hex 32)" > jb-token-staging.new
-   ```
-
-   ```bash
-   echo -n "riscv_runner_jb_$(openssl rand -hex 32)" > jb-token-prod.new
-   ```
-
-2. Store them:
-
-   ```bash
-   scw secret version create f9996b47-e44c-44a5-a5b4-0a502bbb5d69 data=@jb-token-staging.new region=fr-par
-   ```
-
-   ```bash
-   scw secret version create 219fd116-ffce-45e3-8f07-717b7bd3d536 data=@jb-token-prod.new region=fr-par
-   ```
-
-3. [Deploy](#deploy). `mcp` now accepts both tokens:
-
-   ```bash
-   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
-   ```
-
-4. Restart the jumpbox, so it presents the new tokens. The second command must print `active`:
-
-   ```bash
-   ssh root@$JUMPBOX systemctl restart jumpbox
-   ```
-
-   ```bash
-   ssh root@$JUMPBOX systemctl is-active jumpbox
-   ```
-
-5. Delete the old versions from Secret Manager. For each of the two secrets, list the versions, then delete every revision except the highest one:
-
-   ```bash
-   scw secret version list f9996b47-e44c-44a5-a5b4-0a502bbb5d69 region=fr-par
-   ```
-
-   ```bash
-   scw secret version delete f9996b47-e44c-44a5-a5b4-0a502bbb5d69 revision=<number> region=fr-par
-   ```
-
-   ```bash
-   scw secret version list 219fd116-ffce-45e3-8f07-717b7bd3d536 region=fr-par
-   ```
-
-   ```bash
-   scw secret version delete 219fd116-ffce-45e3-8f07-717b7bd3d536 revision=<number> region=fr-par
-   ```
-
-6. [Deploy](#deploy). `mcp` forgets the old tokens:
-
-   ```bash
-   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
-   ```
-
-7. Check the new tokens. Each of these must print anything but `401`:
-
-   ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(cat jb-token-staging.new)" -H 'Content-Type: application/json' --data '{"fingerprints":["SHA256:check"]}' https://riseriscvrunnerappst73ndwr0w-mcp.functions.fnc.fr-par.scw.cloud/jb/v1/lookup
-   ```
-
-   ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(cat jb-token-prod.new)" -H 'Content-Type: application/json' --data '{"fingerprints":["SHA256:check"]}' https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/jb/v1/lookup
-   ```
-
 ### Host key
 
-MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `MCP_JB_HOST_KEYS` variable. Pods created after step 4 trust the old and the new key. **Machines allocated before step 4 lose their tunnel for good** when the jumpbox restarts with the new key: their users must allocate new ones. If the key did not leak, wait for those machines to end before step 5.
+MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `MCP_JB_HOST_KEYS` variable, when their machine is allocated. Machines allocated after step 4 trust the old and the new key. Machines allocated before step 4 trust the old key only, so step 5 waits for them to end before the jumpbox switches keys in step 6.
+
+The jumpbox reads every enabled version of the secret, oldest first. It serves the first key of each type and signs its key lookups with all of them. Until step 6 it therefore keeps serving the old key, even if it restarts on its own.
 
 1. Generate the new key. It creates `host-key.new` and `host-key.new.pub`:
 
@@ -624,7 +550,7 @@ MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `M
    ssh-keygen -q -t rsa -b 4096 -m PEM -N '' -C '' -f host-key.new
    ```
 
-2. Store the private half:
+2. Store the private half as a new version. The old version stays enabled:
 
    ```bash
    scw secret version create 16c1de7a-eaa6-4384-a27d-e320a8e69890 data=@host-key.new region=fr-par
@@ -648,13 +574,33 @@ MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `M
    cat host-keys-prod.old host-key.new.pub | gh variable set MCP_JB_HOST_KEYS --env prod --repo riseproject-dev/riscv-runner
    ```
 
-4. [Deploy](#deploy), right away: a jumpbox that restarts on its own before this deploy would serve a key no pod trusts yet.
+4. [Deploy](#deploy). New pods, their agents and `mcp` trust both keys:
 
    ```bash
    gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
    ```
 
-5. Restart the jumpbox, so it serves the new key. The second command must print `active`:
+5. Wait until every machine allocated before the deploy of step 4 has ended. No machine outlives the `max_lifetime` of its token, so wait for the longest one, counted from the end of that deploy. At a `psql` prompt ([Inspecting database state](runbooks#inspecting-database-state)):
+
+   ```sql
+   SELECT max(max_lifetime) FROM "mcp-prod".tokens;
+   ```
+
+   ```sql
+   SELECT max(max_lifetime) FROM "mcp-staging".tokens;
+   ```
+
+   If the key leaked, do not wait. **The machines allocated before step 4 then lose their tunnel for good** in step 6: their users must allocate new ones.
+
+6. Delete the old version from Secret Manager and restart the jumpbox, so it serves the new key. List the versions, then delete every revision except the highest one. The last command must print `active`:
+
+   ```bash
+   scw secret version list 16c1de7a-eaa6-4384-a27d-e320a8e69890 region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete 16c1de7a-eaa6-4384-a27d-e320a8e69890 revision=<number> region=fr-par
+   ```
 
    ```bash
    ssh root@$JUMPBOX systemctl restart jumpbox
@@ -664,7 +610,7 @@ MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `M
    ssh root@$JUMPBOX systemctl is-active jumpbox
    ```
 
-6. Check the key it serves. The three commands must print the same `SHA256:` fingerprint:
+7. Check the key it serves. The three commands must print the same `SHA256:` fingerprint:
 
    ```bash
    ssh-keygen -lf host-key.new.pub
@@ -678,7 +624,7 @@ MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `M
    ssh-keyscan -t rsa -p 2022 $JUMPBOX 2>/dev/null | ssh-keygen -lf -
    ```
 
-7. Trust the new key only, on both stages:
+8. Trust the new key only, on both stages:
 
    ```bash
    gh variable set MCP_JB_HOST_KEYS --env staging --repo riseproject-dev/riscv-runner < host-key.new.pub
@@ -686,16 +632,6 @@ MCP pods and agents pin the public half of the jumpbox's SSH host key, in the `M
 
    ```bash
    gh variable set MCP_JB_HOST_KEYS --env prod --repo riseproject-dev/riscv-runner < host-key.new.pub
-   ```
-
-8. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
-
-   ```bash
-   scw secret version list 16c1de7a-eaa6-4384-a27d-e320a8e69890 region=fr-par
-   ```
-
-   ```bash
-   scw secret version delete 16c1de7a-eaa6-4384-a27d-e320a8e69890 revision=<number> region=fr-par
    ```
 
 9. [Deploy](#deploy). New pods stop trusting the old key:
@@ -708,7 +644,7 @@ Publish the new public key wherever the old one was published.
 
 ### Scaleway API key of the jumpbox
 
-It lets the jumpbox VM read its tokens and host key. It lives in the VM's user-data, not in Secret Manager.
+It lets the jumpbox VM read its host key. It lives in the VM's user-data, not in Secret Manager.
 
 1. List the current keys of the jumpbox application. Note the value in the `ACCESS KEY` column of each line: these are the old keys.
 
@@ -927,7 +863,7 @@ A value that is well formed but wrong (a password PostgreSQL refuses) does not a
 scw iam policy create name=rise-riscv-runner-ci-secrets application-id=6181e0c1-45c5-4a94-8fe4-389deabd5b58 rules.0.permission-set-names.0=SecretManagerReadOnly rules.0.permission-set-names.1=SecretManagerSecretAccess rules.0.project-ids.0=03a2e06e-e7c1-45a6-9f05-775d813c2e28
 ```
 
-**2. One version per secret.** `ghfe` and `mcp` accept every enabled version of the webhook secret, the trace secret and the jumpbox tokens. An old version that is still enabled would be accepted again. List the versions of each of the four:
+**2. One version per secret.** `ghfe` and `mcp` accept every enabled version of the webhook secret and the trace secret. An old version that is still enabled would be accepted again. List the versions of each of the four:
 
 ```bash
 scw secret version list f1999934-97fe-4545-9564-e4cda3149627 region=fr-par
@@ -935,14 +871,6 @@ scw secret version list f1999934-97fe-4545-9564-e4cda3149627 region=fr-par
 
 ```bash
 scw secret version list 892d2e8c-8e73-4d55-abdd-df4f87198c01 region=fr-par
-```
-
-```bash
-scw secret version list f9996b47-e44c-44a5-a5b4-0a502bbb5d69 region=fr-par
-```
-
-```bash
-scw secret version list 219fd116-ffce-45e3-8f07-717b7bd3d536 region=fr-par
 ```
 
 Where a list shows more than one revision with the status `enabled`, delete every one except the highest:
@@ -967,8 +895,6 @@ gh secret delete RISCV_RUNNER_POSTGRES_URL --org riseproject-dev
 gh secret delete RISCV_RUNNER_TRACE_API_SECRET --org riseproject-dev
 gh secret delete RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_APP --org riseproject-dev
 gh secret delete RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_APP --org riseproject-dev
-gh secret delete RISCV_RUNNER_STAGING_MCP_JB_TOKEN_SHA256 --org riseproject-dev
-gh secret delete RISCV_RUNNER_PROD_MCP_JB_TOKEN_SHA256 --org riseproject-dev
 ```
 
 Older copies may remain as secrets of the repository or of its environments. List them, and delete those no workflow reads:

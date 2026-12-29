@@ -5,7 +5,7 @@ GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocati
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
 - `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods. Serves `/usage`, `/history`, `/jobs`, `/workers`, `/stats/weekly-usage`.
 - `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
-- `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
+- `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`, which only answers requests signed with a jumpbox host key; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
 
 Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
 
@@ -93,7 +93,6 @@ and these secrets:
 | `GHAPP_PERSONAL_PRIVATE_KEY` | ghfe, scheduler | RSA private key for the personal App (PEM) |
 | `GHAPP_WEBHOOK_SECRET` | ghfe | Shared HMAC secret. Several values accepted |
 | `TRACE_API_SECRET` | ghfe | Bearer token gating `/trace/*`. Several values accepted |
-| `MCP_JB_TOKEN` | mcp | The jumpbox bearer token for `/jb/v1/lookup`. Several values accepted |
 
 A secret `X` comes from one of two places (`Env.Secret` in [`internal/constants.go`](internal/constants.go)):
 
@@ -120,13 +119,12 @@ The machine configs offered to agents are the `MCPMachineConfigs` table in [`int
 
 | Variable | Required | Purpose |
 |---|:-:|---|
-| `JUMPBOX_HOST_KEYS_PEM` | yes | One or more OpenSSH PEM private keys, concatenated (any type; several during a key migration), shared by all stages. Their public halves go in `MCP_JB_HOST_KEYS` |
+| `JUMPBOX_HOST_KEYS_PEM` | yes | One or more OpenSSH PEM private keys, concatenated (any type; several during a key migration), shared by all stages. The first key of each type is served to SSH clients; all of them sign key lookups. Their public halves go in `MCP_JB_HOST_KEYS` |
 | `JUMPBOX_<STAGE>_MCP_URL` | per stage | Base URL of that stage's `mcp` |
-| `JUMPBOX_<STAGE>_MCP_TOKEN` | per stage | `riscv_runner_jb_...` bearer token; that stage's `mcp` reads the same Secret Manager secret as `MCP_JB_TOKEN` |
 | `JUMPBOX_<STAGE>_LISTEN_ADDR` | no | Listen address (default `0.0.0.0:2022` for prod, `0.0.0.0:2222` for staging) |
 | `LOGLEVEL` | no | As above |
 
-`JUMPBOX_HOST_KEYS_PEM_FILE` and `JUMPBOX_<STAGE>_MCP_TOKEN_FILE` name files to read instead; set only one of each pair. The VM deployment uses them to read systemd credentials.
+`JUMPBOX_HOST_KEYS_PEM_FILE` name files to read instead; set only one of each pair. The VM deployment uses them to read systemd credentials.
 
 `TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
 

@@ -22,7 +22,6 @@ type Stage struct {
 	Name       string
 	ListenAddr string
 	MCPURL     string
-	MCPToken   string
 }
 
 type Config struct {
@@ -48,20 +47,12 @@ func LoadConfig(getenv func(string) string, readFile func(string) ([]byte, error
 			ListenAddr: getenv(prefix + "LISTEN_ADDR"),
 			MCPURL:     strings.TrimRight(getenv(prefix+"MCP_URL"), "/"),
 		}
-		token, err := secret(getenv, readFile, prefix+"MCP_TOKEN")
-		if err != nil {
-			return Config{}, err
-		}
-		st.MCPToken = strings.TrimSpace(token)
-		if st.MCPURL == "" && st.MCPToken == "" {
+		if st.MCPURL == "" {
 			continue
 		}
 		u, err := url.Parse(st.MCPURL)
 		if st.MCPURL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return Config{}, fmt.Errorf("%sMCP_URL must be an http(s) URL", prefix)
-		}
-		if st.MCPToken == "" {
-			return Config{}, fmt.Errorf("%sMCP_TOKEN is required", prefix)
 		}
 		if st.ListenAddr == "" {
 			st.ListenAddr = d.listen

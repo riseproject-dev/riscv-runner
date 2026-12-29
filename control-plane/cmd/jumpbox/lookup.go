@@ -5,12 +5,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -40,19 +45,47 @@ type KeyLookup interface {
 	Lookup(ctx context.Context, fingerprints []string) (map[string]Binding, error)
 }
 
-// MCPClient calls the key lookup API of the mcp service.
+// MCPClient calls the key lookup API of the mcp service. Requests are signed
+// with every host key, and mcp accepts any whose public half it knows.
 type MCPClient struct {
-	URL   string
-	Token string
-	HTTP  *http.Client
+	URL      string
+	Stage    string
+	HostKeys []ssh.Signer
+	HTTP     *http.Client
 }
 
-func NewMCPClient(baseURL, token string) *MCPClient {
+func NewMCPClient(baseURL, stage string, hostKeys []ssh.Signer) *MCPClient {
 	return &MCPClient{
-		URL:   baseURL + "/jb/v1/lookup",
-		Token: token,
-		HTTP:  &http.Client{Timeout: lookupTimeout},
+		URL:      baseURL + "/jb/v1/lookup",
+		Stage:    stage,
+		HostKeys: hostKeys,
+		HTTP:     &http.Client{Timeout: lookupTimeout},
 	}
+}
+
+// lookupSigningInput must match the mcp service. The prefix keeps the
+// signature apart from the SSH handshake ones made with the same key.
+func lookupSigningInput(stage, timestamp string, body []byte) []byte {
+	return fmt.Appendf(nil, "rise-riscv-runner-jb-lookup\n%s\n%s\n%s", stage, timestamp, body)
+}
+
+func (c *MCPClient) sign(req *http.Request, body []byte) error {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	req.Header.Set("X-Jumpbox-Timestamp", ts)
+	msg := lookupSigningInput(c.Stage, ts, body)
+	for _, hostKey := range c.HostKeys {
+		// Plain Sign would use SHA-1 with an RSA key.
+		key, ok := hostKey.(ssh.MultiAlgorithmSigner)
+		if !ok || len(key.Algorithms()) == 0 {
+			return fmt.Errorf("host key cannot select a signature algorithm")
+		}
+		sig, err := key.SignWithAlgorithm(rand.Reader, msg, key.Algorithms()[0])
+		if err != nil {
+			return err
+		}
+		req.Header.Add("X-Jumpbox-Signature", base64.StdEncoding.EncodeToString(ssh.Marshal(sig)))
+	}
+	return nil
 }
 
 func (c *MCPClient) Lookup(ctx context.Context, fingerprints []string) (map[string]Binding, error) {
@@ -69,7 +102,9 @@ func (c *MCPClient) Lookup(ctx context.Context, fingerprints []string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if err := c.sign(req, body); err != nil {
+		return nil, fmt.Errorf("lookup: sign: %w", err)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

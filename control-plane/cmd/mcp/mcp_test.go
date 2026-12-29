@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +28,6 @@ import (
 const (
 	placeholderToken = "0000000000000000000000000000000000000000000000000000000000000000"
 	otherToken       = "riscv_runner_agent_other"
-	jbToken          = "riscv_runner_jb_test"
 )
 
 var testSel = internal.NodeSelector{Board: internal.BoardScalewayEMRV1, Provider: internal.ProviderScaleway}
@@ -36,19 +37,26 @@ type testEnv struct {
 	db   *testutil.FakeMCPDB
 	kube *testutil.FakeKube
 	srv  *httptest.Server
+	// jbKey is the jumpbox host key.
+	jbKey ssh.Signer
 }
 
-func testHostKey(t *testing.T) string {
+func testHostSigner(t *testing.T) ssh.Signer {
 	t.Helper()
 	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sp, err := ssh.NewPublicKey(&k.PublicKey)
+	signer, err := ssh.NewSignerFromKey(k)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return authorizedKey(sp)
+	return signer
+}
+
+func testHostKey(t *testing.T) string {
+	t.Helper()
+	return authorizedKey(testHostSigner(t).PublicKey())
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -65,14 +73,14 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	kube := testutil.NewFakeKube()
 	kube.SlotsByPool[testSel.Key()] = 4
+	jbKey := testHostSigner(t)
 
 	base := internal.Config{Prod: false}
 	base.ApplyStage()
 	cfg := Config{
 		Config:         base,
 		KeyType:        "rsa-2048",
-		JBTokenHashes:  [][]byte{hashToken(jbToken)},
-		JBHostKeys:     []string{testHostKey(t)},
+		JBHostKeys:     []string{authorizedKey(jbKey.PublicKey())},
 		JBHost:         "jumpbox.example",
 		JBPort:         22,
 		PublicURL:      "https://as.example",
@@ -85,7 +93,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	app.ProgressEvery = 50 * time.Millisecond
 	srv := httptest.NewServer(app.Routes())
 	t.Cleanup(srv.Close)
-	return &testEnv{app: app, db: db, kube: kube, srv: srv}
+	return &testEnv{app: app, db: db, kube: kube, srv: srv, jbKey: jbKey}
 }
 
 type bearerTransport struct{ token string }
@@ -148,6 +156,28 @@ func (e *testEnv) postJSON(t *testing.T, path, token string, body any) *http.Res
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+// lookup posts a key lookup signed like the jumpbox does.
+func (e *testEnv) lookup(t *testing.T, key ssh.Signer, algo, stage string, at time.Time, body any, alsoSignedBy ...ssh.Signer) *http.Response {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	ts := strconv.FormatInt(at.Unix(), 10)
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/jb/v1/lookup", bytes.NewReader(b))
+	req.Header.Set("X-Jumpbox-Timestamp", ts)
+	for _, k := range append(alsoSignedBy, key) {
+		sig, err := k.(ssh.AlgorithmSigner).SignWithAlgorithm(rand.Reader, lookupSigningInput(stage, ts, b), algo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Add("X-Jumpbox-Signature", base64.StdEncoding.EncodeToString(ssh.Marshal(sig)))
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -421,17 +451,37 @@ func TestLookup_Contract(t *testing.T) {
 	e.db.PutMachine(internal.MCPMachine{PodName: "riscv-runner-mcp-staging-bbbbbbbbb", Status: internal.MCPMachineFinished,
 		AgentKeyFP: "SHA256:gone", PodKeyFP: "SHA256:gonepod"})
 
-	if resp := e.postJSON(t, "/jb/v1/lookup", "wrong", lookupRequest{Fingerprints: []string{"SHA256:agent"}}); resp.StatusCode != 401 {
-		t.Errorf("bad token: %d", resp.StatusCode)
+	const algo = ssh.KeyAlgoRSASHA256
+	now := time.Now()
+	one := lookupRequest{Fingerprints: []string{"SHA256:agent"}}
+	if resp := e.postJSON(t, "/jb/v1/lookup", "", one); resp.StatusCode != 401 {
+		t.Errorf("unsigned: %d", resp.StatusCode)
 	}
-	if resp := e.postJSON(t, "/jb/v1/lookup", jbToken, lookupRequest{}); resp.StatusCode != 400 {
+	if resp := e.lookup(t, testHostSigner(t), algo, "staging", now, one); resp.StatusCode != 401 {
+		t.Errorf("unknown key: %d", resp.StatusCode)
+	}
+	if resp := e.lookup(t, e.jbKey, algo, "staging", now, one, testHostSigner(t)); resp.StatusCode != 200 {
+		t.Errorf("unknown and known keys: %d", resp.StatusCode)
+	}
+	if resp := e.lookup(t, e.jbKey, ssh.KeyAlgoRSA, "staging", now, one); resp.StatusCode != 401 {
+		t.Errorf("SHA-1 signature: %d", resp.StatusCode)
+	}
+	if resp := e.lookup(t, e.jbKey, algo, "prod", now, one); resp.StatusCode != 401 {
+		t.Errorf("other stage: %d", resp.StatusCode)
+	}
+	for _, d := range []time.Duration{-2 * maxLookupClockSkew, 2 * maxLookupClockSkew} {
+		if resp := e.lookup(t, e.jbKey, algo, "staging", now.Add(d), one); resp.StatusCode != 401 {
+			t.Errorf("timestamp off by %s: %d", d, resp.StatusCode)
+		}
+	}
+	if resp := e.lookup(t, e.jbKey, algo, "staging", now, lookupRequest{}); resp.StatusCode != 400 {
 		t.Errorf("empty list: %d", resp.StatusCode)
 	}
-	if resp := e.postJSON(t, "/jb/v1/lookup", jbToken, lookupRequest{Fingerprints: make([]string, 257)}); resp.StatusCode != 400 {
+	if resp := e.lookup(t, e.jbKey, algo, "staging", now, lookupRequest{Fingerprints: make([]string, 257)}); resp.StatusCode != 400 {
 		t.Errorf("257 entries: %d", resp.StatusCode)
 	}
 
-	resp := e.postJSON(t, "/jb/v1/lookup", jbToken, lookupRequest{
+	resp := e.lookup(t, e.jbKey, algo, "staging", now, lookupRequest{
 		Fingerprints: []string{"SHA256:agent", "SHA256:pod", "SHA256:gone", "SHA256:unknown"},
 	})
 	if resp.StatusCode != 200 {
@@ -537,7 +587,6 @@ func TestLoadConfig(t *testing.T) {
 	env := map[string]string{
 		"POSTGRES_URL":     "postgres://x",
 		"K8S_KUBECONFIG":   "k",
-		"MCP_JB_TOKEN":     jbToken,
 		"MCP_JB_HOST_KEYS": hostKey + " comment\n\n# old key\n",
 		"MCP_PUBLIC_URL":   "https://as.example/",
 		"PROD":             "true",
@@ -565,13 +614,6 @@ func TestLoadConfig(t *testing.T) {
 	}
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
-
-	env["MCP_JB_TOKEN"] = "old\n" + jbToken + "\n"
-	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil ||
-		!cfg.acceptsJBToken("old") || !cfg.acceptsJBToken(jbToken) || cfg.acceptsJBToken("other") {
-		t.Errorf("two tokens: %v", err)
-	}
-	env["MCP_JB_TOKEN"] = jbToken
 
 	for k, v := range map[string]string{
 		"MCP_SSH_KEY_TYPE": "dsa",

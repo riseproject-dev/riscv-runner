@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -115,6 +117,30 @@ func newHarness(t *testing.T, opts ...func(*Server)) *harness {
 		<-done
 	})
 	return h
+}
+
+func TestServesFirstHostKeyOfEachType(t *testing.T) {
+	first, second := newSigner(t), newSigner(t)
+	srv := NewServer([]ssh.Signer{first, second}, &fakeLookup{keys: map[string]Binding{}})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Serve(ctx, ln)
+
+	var served ssh.PublicKey
+	ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			served = key
+			return errors.New("stop after the host key")
+		},
+		Timeout: 5 * time.Second,
+	})
+	if served == nil || ssh.FingerprintSHA256(served) != ssh.FingerprintSHA256(first.PublicKey()) {
+		t.Fatalf("served %v, want the first key", served)
+	}
 }
 
 func (h *harness) dial(user string, key ssh.Signer) (*ssh.Client, error) {
@@ -559,21 +585,46 @@ func TestIPLimiter(t *testing.T) {
 	}
 }
 
+func parsedHostKey(t *testing.T) ssh.Signer {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := ParseHostKeys(marshalPEM(t, priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys[0]
+}
+
 func TestMCPClient(t *testing.T) {
 	var status int
+	hostKeys := []ssh.Signer{parsedHostKey(t), parsedHostKey(t)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/jb/v1/lookup" {
 			http.Error(w, "bad route", http.StatusNotFound)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer riscv_runner_jb_test" {
+		body, _ := io.ReadAll(r.Body)
+		ts := r.Header.Get("X-Jumpbox-Timestamp")
+		unix, err := strconv.ParseInt(ts, 10, 64)
+		sigs := r.Header.Values("X-Jumpbox-Signature")
+		ok := err == nil && time.Since(time.Unix(unix, 0)).Abs() <= time.Minute && len(sigs) == len(hostKeys)
+		for i, encoded := range sigs {
+			raw, _ := base64.StdEncoding.DecodeString(encoded)
+			var sig ssh.Signature
+			ok = ok && ssh.Unmarshal(raw, &sig) == nil && sig.Format != ssh.KeyAlgoRSA &&
+				hostKeys[i].PublicKey().Verify(lookupSigningInput("staging", ts, body), &sig) == nil
+		}
+		if !ok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		var req struct {
 			Fingerprints []string `json:"fingerprints"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
@@ -592,7 +643,7 @@ func TestMCPClient(t *testing.T) {
 	defer srv.Close()
 
 	status = http.StatusOK
-	c := NewMCPClient(srv.URL, "riscv_runner_jb_test")
+	c := NewMCPClient(srv.URL, "staging", hostKeys)
 	got, err := c.Lookup(context.Background(), []string{"SHA256:agent", "SHA256:pod", "SHA256:admin", "SHA256:bad", "SHA256:missing"})
 	if err != nil {
 		t.Fatal(err)
@@ -616,7 +667,7 @@ func TestMCPClient(t *testing.T) {
 		}
 	}
 	status = http.StatusOK
-	if _, err := NewMCPClient(srv.URL, "wrong").Lookup(context.Background(), []string{"SHA256:agent"}); err == nil {
+	if _, err := NewMCPClient(srv.URL, "prod", hostKeys).Lookup(context.Background(), []string{"SHA256:agent"}); err == nil {
 		t.Fatal("401: no error")
 	}
 	if _, err := c.Lookup(context.Background(), nil); err == nil {
@@ -631,7 +682,7 @@ func TestMCPClientTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 	defer close(release)
-	c := NewMCPClient(srv.URL, "t")
+	c := NewMCPClient(srv.URL, "staging", []ssh.Signer{parsedHostKey(t)})
 	c.HTTP.Timeout = 50 * time.Millisecond
 	if _, err := c.Lookup(context.Background(), []string{"SHA256:x"}); err == nil {
 		t.Fatal("no timeout error")
@@ -689,11 +740,9 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"JUMPBOX_HOST_KEYS_PEM":     string(marshalPEM(t, hostKey)),
-		"JUMPBOX_PROD_MCP_URL":      "https://mcp.example/",
-		"JUMPBOX_PROD_MCP_TOKEN":    "riscv_runner_jb_prod",
-		"JUMPBOX_STAGING_MCP_URL":   "https://mcp-staging.example",
-		"JUMPBOX_STAGING_MCP_TOKEN": "riscv_runner_jb_staging",
+		"JUMPBOX_HOST_KEYS_PEM":   string(marshalPEM(t, hostKey)),
+		"JUMPBOX_PROD_MCP_URL":    "https://mcp.example/",
+		"JUMPBOX_STAGING_MCP_URL": "https://mcp-staging.example",
 	}
 	files := map[string]string{}
 	getenv := func(k string) string { return env[k] }
@@ -710,8 +759,8 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Stage{
-		{Name: "prod", ListenAddr: "0.0.0.0:2022", MCPURL: "https://mcp.example", MCPToken: "riscv_runner_jb_prod"},
-		{Name: "staging", ListenAddr: "0.0.0.0:2222", MCPURL: "https://mcp-staging.example", MCPToken: "riscv_runner_jb_staging"},
+		{Name: "prod", ListenAddr: "0.0.0.0:2022", MCPURL: "https://mcp.example"},
+		{Name: "staging", ListenAddr: "0.0.0.0:2222", MCPURL: "https://mcp-staging.example"},
 	}
 	if !slices.Equal(cfg.Stages, want) || len(cfg.HostKeys) != 1 {
 		t.Fatalf("got %+v", cfg)
@@ -719,12 +768,11 @@ func TestLoadConfig(t *testing.T) {
 
 	// A stage without URL and token is disabled; a half-configured one is an error.
 	delete(env, "JUMPBOX_STAGING_MCP_URL")
-	delete(env, "JUMPBOX_STAGING_MCP_TOKEN")
 	env["JUMPBOX_PROD_LISTEN_ADDR"] = "127.0.0.1:2122"
 	if cfg, err := load(); err != nil || len(cfg.Stages) != 1 || cfg.Stages[0].ListenAddr != "127.0.0.1:2122" {
 		t.Fatalf("prod only: %+v, %v", cfg, err)
 	}
-	for _, k := range []string{"JUMPBOX_HOST_KEYS_PEM", "JUMPBOX_PROD_MCP_URL", "JUMPBOX_PROD_MCP_TOKEN"} {
+	for _, k := range []string{"JUMPBOX_HOST_KEYS_PEM", "JUMPBOX_PROD_MCP_URL"} {
 		saved := env[k]
 		env[k] = ""
 		if _, err := load(); err == nil {
@@ -739,27 +787,14 @@ func TestLoadConfig(t *testing.T) {
 	env["JUMPBOX_PROD_MCP_URL"] = "https://mcp.example"
 
 	files["/creds/host_keys"] = env["JUMPBOX_HOST_KEYS_PEM"]
-	files["/creds/prod_token"] = "riscv_runner_jb_file\n"
 	delete(env, "JUMPBOX_HOST_KEYS_PEM")
-	delete(env, "JUMPBOX_PROD_MCP_TOKEN")
 	env["JUMPBOX_HOST_KEYS_PEM_FILE"] = "/creds/host_keys"
-	env["JUMPBOX_PROD_MCP_TOKEN_FILE"] = "/creds/prod_token"
 	cfg, err = load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Stages[0].MCPToken != "riscv_runner_jb_file" || len(cfg.HostKeys) != 1 {
+	if len(cfg.HostKeys) != 1 {
 		t.Fatalf("from files: got %+v", cfg)
-	}
-
-	env["JUMPBOX_PROD_MCP_TOKEN"] = "riscv_runner_jb_x"
-	if _, err := load(); err == nil {
-		t.Error("both JUMPBOX_PROD_MCP_TOKEN and _FILE: no error")
-	}
-	delete(env, "JUMPBOX_PROD_MCP_TOKEN")
-	env["JUMPBOX_PROD_MCP_TOKEN_FILE"] = "/creds/missing"
-	if _, err := load(); err == nil {
-		t.Error("unreadable _FILE: no error")
 	}
 
 	if _, err := LoadConfig(func(string) string { return "" }, readFile); err == nil {
