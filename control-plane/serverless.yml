@@ -40,7 +40,7 @@ custom:
     postgres-url: "8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a" # rise-riscv-runner-postgres-url
     trace-api-secret: "892d2e8c-8e73-4d55-abdd-df4f87198c01" # rise-riscv-runner-trace-api-secret
     mcp-github-client-secret: "b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c" # rise-riscv-runner-mcp-github-client-secret
-    mcp-github-private-key: "" # rise-riscv-runner-mcp-github-private-key
+    mcp-github-private-key: "e122bff2-8276-48ce-8657-4ae42e840d1f" # rise-riscv-runner-mcp-github-private-key
   # containers
   containers:
     ghfe:

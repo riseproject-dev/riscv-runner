@@ -39,7 +39,7 @@ Read by the services at startup:
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
 | MCP sign-in client secret | `rise-riscv-runner-mcp-github-client-secret` (`b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c`) | `mcp` | GitHub (the MCP sign-in App) |
-| MCP sign-in private key | `rise-riscv-runner-mcp-github-private-key` | `mcp` | GitHub (the MCP sign-in App) |
+| MCP sign-in private key | `rise-riscv-runner-mcp-github-private-key` (`e122bff2-8276-48ce-8657-4ae42e840d1f`) | `mcp` | GitHub (the MCP sign-in App) |
 | Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
@@ -539,7 +539,7 @@ Users who are already signed in are not affected: their agents hold tokens issue
 
 `mcp` signs with it the requests that ask GitHub where the MCP sign-in App is installed, which is what lets a GitHub Actions workflow of an account that installed the App get a token. The App has no permission: whoever holds the key learns which accounts installed the App, and nothing about their repositories. GitHub accepts every private key listed on the App, so the old and the new key both work until the old one is deleted.
 
-Users and workflows that already hold a token are not affected. In the commands below, `<secret ID>` is the ID of `rise-riscv-runner-mcp-github-private-key`, the `mcp-github-private-key` entry of [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml).
+Users and workflows that already hold a token are not affected.
 
 1. Open [the MCP sign-in App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp). Under **Private keys**, click **Generate a private key**. The browser downloads a `.pem` file.
 2. Move the file here. On WSL, the downloads folder is `/mnt/c/Users/<your Windows user>/Downloads`:
@@ -557,7 +557,7 @@ Users and workflows that already hold a token are not affected. In the commands 
 4. Store it:
 
    ```bash
-   scw secret version create <secret ID> data=@mcp-key.new region=fr-par
+   scw secret version create e122bff2-8276-48ce-8657-4ae42e840d1f data=@mcp-key.new region=fr-par
    ```
 
 5. [Deploy](#deploy). `mcp` now signs with the new key:
@@ -578,11 +578,11 @@ Users and workflows that already hold a token are not affected. In the commands 
 8. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
 
    ```bash
-   scw secret version list <secret ID> region=fr-par
+   scw secret version list e122bff2-8276-48ce-8657-4ae42e840d1f region=fr-par
    ```
 
    ```bash
-   scw secret version delete <secret ID> revision=<number> region=fr-par
+   scw secret version delete e122bff2-8276-48ce-8657-4ae42e840d1f revision=<number> region=fr-par
    ```
 
 9. Delete the file:
