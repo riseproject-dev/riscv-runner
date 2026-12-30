@@ -602,7 +602,6 @@ func TestLoadConfig(t *testing.T) {
 	env := map[string]string{
 		"MCP_GITHUB_CLIENT_ID":     "Iv23x",
 		"MCP_GITHUB_CLIENT_SECRET": "s3cret",
-		"MCP_OAUTH_REDIRECT_URIS":  "https://a.example/cb, cursor://b.example/cb",
 		"POSTGRES_URL":             "postgres://x",
 		"K8S_KUBECONFIG":           "k",
 		"MCP_JB_HOST_KEYS":         hostKey + " comment\n\n# old key\n",
@@ -633,11 +632,10 @@ func TestLoadConfig(t *testing.T) {
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
 
-	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) != 2 ||
-		cfg.OAuthRedirectURIs[1] != "cursor://b.example/cb" {
+	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) == 0 {
 		t.Errorf("sign-in config = %+v", cfg)
 	}
-	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET", "MCP_OAUTH_REDIRECT_URIS"} {
+	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET"} {
 		bad := map[string]string{}
 		for kk, vv := range env {
 			bad[kk] = vv
@@ -649,11 +647,10 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for k, v := range map[string]string{
-		"MCP_SSH_KEY_TYPE":        "dsa",
-		"MCP_JB_HOST_KEYS":        "not a key",
-		"MCP_JB_ADDR":             "nohostport",
-		"MCP_PUBLIC_URL":          "http://as.example",
-		"MCP_OAUTH_REDIRECT_URIS": "http://a.example/cb",
+		"MCP_SSH_KEY_TYPE": "dsa",
+		"MCP_JB_HOST_KEYS": "not a key",
+		"MCP_JB_ADDR":      "nohostport",
+		"MCP_PUBLIC_URL":   "http://as.example",
 	} {
 		bad := map[string]string{}
 		for kk, vv := range env {

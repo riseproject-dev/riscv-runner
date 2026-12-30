@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"net"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -29,8 +28,7 @@ type Config struct {
 	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
 	GitHubClientID     string
 	GitHubClientSecret string
-	// OAuthRedirectURIs are the non-loopback callbacks agents may register:
-	// https URLs, or the private scheme of a desktop agent.
+	// OAuthRedirectURIs are the non-loopback callbacks agents may register.
 	OAuthRedirectURIs []string
 	// UserConfigs is who may allocate what.
 	UserConfigs []internal.MCPUserConfig
@@ -66,19 +64,15 @@ func (c Config) DefaultRunnerImage() string {
 func LoadConfig(getenv func(string) string) (Config, error) {
 	env := internal.NewEnv(getenv)
 	cfg := Config{
-		Config:      internal.LoadConfig(env),
-		KeyType:     env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
-		PublicURL:   strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
-		UserConfigs: internal.MCPUserConfigs,
+		Config:            internal.LoadConfig(env),
+		KeyType:           env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
+		PublicURL:         strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
+		OAuthRedirectURIs: oauthRedirectURIs,
+		UserConfigs:       internal.MCPUserConfigs,
 	}
 	cfg.LoadKube(env)
 	cfg.GitHubClientID = env.Required("MCP_GITHUB_CLIENT_ID")
 	cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
-	for _, u := range strings.Split(env.Required("MCP_OAUTH_REDIRECT_URIS"), ",") {
-		if u = strings.TrimSpace(u); u != "" {
-			cfg.OAuthRedirectURIs = append(cfg.OAuthRedirectURIs, u)
-		}
-	}
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -90,11 +84,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if !strings.HasPrefix(cfg.PublicURL, "https://") {
 		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
-	}
-	for _, u := range cfg.OAuthRedirectURIs {
-		if p, err := url.Parse(u); err != nil || p.Scheme == "" || p.Scheme == "http" || p.Host == "" || p.Fragment != "" {
-			return Config{}, fmt.Errorf("MCP_OAUTH_REDIRECT_URIS: %q is neither an https URL nor a private-scheme URI", u)
-		}
 	}
 	var err error
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {

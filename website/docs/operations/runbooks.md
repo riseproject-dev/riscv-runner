@@ -179,7 +179,7 @@ ORDER BY g.created_at;
 | `GitHub sign-in failed` | GitHub refused the code or the client secret. If it happens for every user, check the client secret (see [MCP sign-in client secret](secrets#mcp-sign-in-client-secret)) and the callback URL below |
 | no line at all, and GitHub shows "The redirect_uri is not associated with this application" | `<MCP_PUBLIC_URL>/oauth/github/callback` is missing from the **Callback URL** list of [the MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) |
 | no line at all, and the agent reports that it cannot find how to sign in | `MCP_PUBLIC_URL` is not the URL the user added to the agent |
-| the agent reports `invalid_redirect_uri` when registering | The agent's callback is neither on loopback nor in `MCP_OAUTH_REDIRECT_URIS` ([`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)) |
+| the agent reports `invalid_redirect_uri` when registering | The agent's callback is neither on loopback nor in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/mcp/oauth.go)) |
 
 **A user does not see a config.** `list_configs` only returns the boards of every user and those of the user's own entry. An `allocate` of any other answers `unknown_config`. Check the `UserID` of the entry against the `token_id` of the user's `OAuth consent given` log lines, which is `gh-` followed by their ID, and check that the grant has been deployed to that stage.
 

@@ -111,7 +111,6 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_PUBLIC_URL` | yes | `https` base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL`. It is also the OAuth issuer, and `MCP_PUBLIC_URL/mcp` must be the URL users add to their agent |
 | `MCP_GITHUB_CLIENT_ID` | yes | Client ID of the GitHub App users sign in with |
 | `MCP_GITHUB_CLIENT_SECRET` | yes | Its client secret, read as a secret (see above) |
-| `MCP_OAUTH_REDIRECT_URIS` | yes | Comma-separated callbacks agents may register, besides `http://localhost` and `http://127.0.0.1` on any port: `https` URLs, or the private scheme of a desktop agent. Set in [`serverless.yml`](serverless.yml), see below |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
@@ -120,7 +119,7 @@ Who may allocate what is the `MCPUserConfigs` table in [`internal/mcp.go`](inter
 
 An agent authenticates to `/mcp` with an access token that resolves to a row of the `tokens` table. It obtains the token by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. Any GitHub user may sign in: the first sign-in creates their `tokens` row. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
 
-Authorization codes are only sent to loopback URLs or to those listed in `MCP_OAUTH_REDIRECT_URIS`. A registration naming any other callback is refused whole, so the list holds every callback an agent registers, not only the one it uses:
+Authorization codes are only sent to loopback URLs or to those listed in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). A registration naming any other callback is refused whole, so the list holds every callback an agent registers, not only the one it uses:
 
 | Agent | Callbacks | Source |
 |---|---|---|

@@ -95,6 +95,25 @@ func isLoopback(u *url.URL) bool {
 	return u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1")
 }
 
+// oauthRedirectURIs are the callbacks of the agents that do not sign in over
+// loopback. A registration naming any other callback is refused whole, so an
+// agent needs every callback it registers here, not only the one it uses.
+var oauthRedirectURIs = []string{
+	// Claude web, desktop and mobile.
+	"https://claude.ai/api/mcp/auth_callback",
+	// ChatGPT.
+	"https://chatgpt.com/connector_platform_oauth_redirect",
+	// Antigravity, then its Remote Agents.
+	"https://antigravity.google/oauth-callback",
+	"https://antigravity.google.com/oauth/callback",
+	// Cursor.
+	"https://www.cursor.com/agents/mcp/oauth/callback",
+	"cursor://anysphere.cursor-mcp/oauth/callback",
+	// VS Code.
+	"https://vscode.dev/redirect",
+	"https://insiders.vscode.dev/redirect",
+}
+
 // validRedirectURI limits where an authorization code can be sent: to the
 // user's own machine, or to a callback the operator listed.
 func (a *App) validRedirectURI(raw string) bool {
