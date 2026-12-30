@@ -362,7 +362,7 @@ The old certificates stay valid until they expire (one year after they were issu
 
 ## GitHub Apps
 
-There are three Apps. [The org App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners) and [the personal App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal) run the CI service: they share one webhook secret and each has its own private key. [The MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) only identifies the users of `mcp`: it has a client secret, no private key, no webhook and no permission.
+There are three Apps. [The org App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners) and [the personal App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal) run the CI service: they share one webhook secret and each has its own private key. [The MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) identifies the users of `mcp` and the accounts whose workflows may use it: it has a client secret and a private key, no webhook and no permission.
 
 ### Webhook secret
 
