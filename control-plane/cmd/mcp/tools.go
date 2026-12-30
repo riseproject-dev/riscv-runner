@@ -79,6 +79,9 @@ type tokenInfoKey struct{}
 // verifyAgentToken resolves the access token to a row of the tokens table
 // through its grant. Only hashes are ever compared.
 func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
+	if isWorkflowAssertion(token) {
+		return a.verifyWorkflowAssertion(ctx, token, r)
+	}
 	hash := hashToken(token)
 	t, expires, ok, err := a.DB.GetTokenByAccessHash(ctx, hash)
 	if err != nil {

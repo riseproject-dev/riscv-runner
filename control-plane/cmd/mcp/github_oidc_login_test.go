@@ -49,6 +49,7 @@ func (f *fakeWorkflows) IdentifyWorkflow(_ context.Context, assertion, _ string)
 	if !ok {
 		return WorkflowRun{}, errors.Join(errWorkflowRefused, errors.New("bad assertion"))
 	}
+	run.Expires = time.Now().Add(5 * time.Minute)
 	return run, nil
 }
 
@@ -94,11 +95,49 @@ func TestWorkflowToken(t *testing.T) {
 	}
 }
 
+// A client that cannot exchange its OIDC token sends it as the bearer.
+func TestWorkflowAssertionOnMCP(t *testing.T) {
+	e := newOAuthEnv(t)
+	workflows := &fakeWorkflows{runs: map[string]WorkflowRun{
+		"acme.run.jwt": {Repository: "acme/app", Owner: "acme", OwnerID: 77, RunID: "9"},
+		"gone.run.jwt": {Repository: "gone/app", Owner: "gone", OwnerID: 3, RunID: "9"},
+	}}
+	e.app.Workflows = workflows
+
+	if s := e.mcpStatus(t, "acme.run.jwt").StatusCode; s == http.StatusUnauthorized || s >= 500 {
+		t.Errorf("assertion of an installed repository: status %d", s)
+	}
+	if row := e.db.TokensByGitHubID[77]; row.ID != "gh-77" {
+		t.Errorf("row of the account = %+v", row)
+	}
+	if len(e.db.OAuthClients[workflowClientID].ID) != 0 {
+		t.Error("a direct assertion created a grant")
+	}
+	for name, tok := range map[string]string{"unknown": "nope.run.jwt", "disabled account": "gone.run.jwt"} {
+		if s := e.mcpStatus(t, tok).StatusCode; s != http.StatusUnauthorized {
+			t.Errorf("%s: status %d", name, s)
+		}
+	}
+	workflows.err = errors.New("github is down")
+	if s := e.mcpStatus(t, "acme.run.jwt").StatusCode; s < 500 {
+		t.Errorf("GitHub unreachable: status %d", s)
+	}
+
+	for tok, want := range map[string]bool{
+		"a.b.c": true, agentTokenPrefix + "a.b.c": false, "opaque": false, "a.b": false, "a.b.c.d": false,
+	} {
+		if isWorkflowAssertion(tok) != want {
+			t.Errorf("isWorkflowAssertion(%q) != %v", tok, want)
+		}
+	}
+}
+
 // fakeGitHubActions serves the signing keys and the installation lookup.
 type fakeGitHubActions struct {
 	srv       *httptest.Server
 	key       *rsa.PrivateKey
 	installed map[string]string
+	lookups   int
 	keyFetch  int
 	appJWT    string
 }
@@ -117,6 +156,7 @@ func newFakeGitHubActions(t *testing.T) (*fakeGitHubActions, *GitHubActions) {
 		}}})
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/installation", func(w http.ResponseWriter, r *http.Request) {
+		f.lookups++
 		f.appJWT = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		body, ok := f.installed[r.PathValue("owner")+"/"+r.PathValue("repo")]
 		if !ok {
@@ -151,7 +191,7 @@ func TestGitHubActions(t *testing.T) {
 	f.installed["acme/moved"] = `{"account":{"id":78},"suspended_at":null}`
 	claims := func(edit func(jwt.MapClaims)) jwt.MapClaims {
 		c := jwt.MapClaims{
-			"iss": "https://issuer.example", "aud": audience, "exp": time.Now().Add(5 * time.Minute).Unix(),
+			"iss": "https://issuer.example", "aud": audience, "exp": time.Now().Add(30 * time.Minute).Unix(),
 			"repository": "acme/app", "repository_owner": "acme", "repository_owner_id": "77", "run_id": "9",
 		}
 		if edit != nil {
@@ -161,6 +201,10 @@ func TestGitHubActions(t *testing.T) {
 	}
 
 	run, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", claims(nil)), audience)
+	if time.Until(run.Expires) < 29*time.Minute || time.Until(run.Expires) > 30*time.Minute {
+		t.Errorf("expires %v", run.Expires)
+	}
+	run.Expires = time.Time{}
 	if err != nil || run != (WorkflowRun{Repository: "acme/app", Owner: "acme", OwnerID: 77, RunID: "9"}) {
 		t.Fatalf("run = %+v, err = %v", run, err)
 	}
@@ -201,6 +245,28 @@ func TestGitHubActions(t *testing.T) {
 		}
 	}
 
+	now := time.Now()
+	g.Now = func() time.Time { return now }
+	lookups := f.lookups
+	for range 3 {
+		if _, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", claims(nil)), audience); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.lookups != lookups {
+		t.Errorf("%d installation lookups for a repository known to have the App", f.lookups-lookups)
+	}
+	now = now.Add(installationTTL)
+	delete(f.installed, "acme/app")
+	if _, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", claims(nil)), audience); !errors.Is(err, errWorkflowRefused) {
+		t.Errorf("after the App is uninstalled: err = %v", err)
+	}
+	f.installed["acme/app"] = `{"account":{"id":77,"login":"acme"},"suspended_at":null}`
+	if _, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", claims(nil)), audience); err != nil {
+		t.Errorf("a refusal was remembered: %v", err)
+	}
+	g.Now = time.Now
+
 	fetches := f.keyFetch
 	for range 3 {
 		if _, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k2", claims(nil)), audience); !errors.Is(err, errWorkflowRefused) {
@@ -212,6 +278,7 @@ func TestGitHubActions(t *testing.T) {
 	}
 
 	f.srv.Close()
+	g.installed = nil
 	if _, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", claims(nil)), audience); err == nil || errors.Is(err, errWorkflowRefused) {
 		t.Errorf("GitHub unreachable: err = %v", err)
 	}
