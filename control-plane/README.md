@@ -125,7 +125,7 @@ Authorization codes are only sent to loopback URLs or to those listed in `MCP_OA
 | Agent | Callbacks | Source |
 |---|---|---|
 | Claude Code, Codex CLI, Gemini CLI, pi | loopback, nothing to list | |
-| Claude (web, desktop, mobile) | `https://claude.ai/api/mcp/auth_callback`, and the same path on `claude.com` | [Claude docs](https://claude.com/docs/connectors/building/authentication) |
+| Claude (web, desktop, mobile) | `https://claude.ai/api/mcp/auth_callback` | [Claude docs](https://claude.com/docs/connectors/building/authentication) |
 | ChatGPT | `https://chatgpt.com/connector_platform_oauth_redirect` | [OpenAI docs](https://developers.openai.com/apps-sdk/build/auth) |
 | Antigravity | `https://antigravity.google/oauth-callback`, and `https://antigravity.google.com/oauth/callback` for Remote Agents | [Antigravity docs](https://antigravity.google/docs/mcp) |
 | Cursor | `http://localhost:8787/callback` (loopback), `https://www.cursor.com/agents/mcp/oauth/callback`, `cursor://anysphere.cursor-mcp/oauth/callback` | [Cursor forum](https://forum.cursor.com/t/oauth-redirect-uri-changed-from-cursor-to-http-localhost-for-streamable-http-mcp/165019) |

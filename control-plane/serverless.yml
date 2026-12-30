@@ -123,7 +123,6 @@ custom:
         # ChatGPT, Antigravity, Cursor, VS Code. Sources are in the README.
         MCP_OAUTH_REDIRECT_URIS: >-
           https://claude.ai/api/mcp/auth_callback,
-          https://claude.com/api/mcp/auth_callback,
           https://chatgpt.com/connector_platform_oauth_redirect,
           https://antigravity.google/oauth-callback,
           https://antigravity.google.com/oauth/callback,
