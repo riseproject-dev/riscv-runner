@@ -111,6 +111,7 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_PUBLIC_URL` | yes | `https` base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL`. It is also the OAuth issuer, and `MCP_PUBLIC_URL/mcp` must be the URL users add to their agent |
 | `MCP_GITHUB_CLIENT_ID` | yes | Client ID of the GitHub App users sign in with |
 | `MCP_GITHUB_CLIENT_SECRET` | yes | Its client secret, read as a secret (see above) |
+| `MCP_GITHUB_PRIVATE_KEY` | yes | A private key of the same App (PEM), read as a secret. `mcp` uses it to ask GitHub where the App is installed |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
@@ -118,6 +119,8 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 Who may allocate what is the `MCPUserConfigs` table in [`internal/mcp.go`](internal/mcp.go): one entry per GitHub user with a grant, and one entry for every user. Each sets a quota (`MaxMachines`, `MaxLifetime`) and the boards it opens, as node selectors. A user gets the boards of their own entry on top of those of every user, and sees no other in `list_configs`. A board is offered as `provider/board`.
 
 An agent authenticates to `/mcp` with an access token that resolves to a row of the `tokens` table. It obtains the token by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. Any GitHub user may sign in: the first sign-in creates their `tokens` row. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
+
+A GitHub Actions workflow cannot sign in with a browser. It exchanges the OIDC token of its run at `/oauth/token` (grant type `urn:ietf:params:oauth:grant-type:jwt-bearer`, [`cmd/mcp/github_oidc_login.go`](cmd/mcp/github_oidc_login.go)) for an access token of six hours, without refresh token. `mcp` checks the token against GitHub's public keys, requires `MCP_PUBLIC_URL/mcp` as its audience, and asks GitHub whether the sign-in App is installed for the repository of the run. The principal is the account that owns the repository: its row, quota and grants are those of that user or organization.
 
 Authorization codes are only sent to loopback URLs or to those listed in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). A registration naming any other callback is refused whole, so the list holds every callback an agent registers, not only the one it uses:
 

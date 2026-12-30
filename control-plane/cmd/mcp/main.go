@@ -25,7 +25,9 @@ type App struct {
 	DB     internal.MCPDB
 	Kube   internal.KubeClient
 	Login  IdentityProvider
-	Now    func() time.Time
+	// Workflows identifies CI runs, which cannot sign in with a browser.
+	Workflows WorkflowProvider
+	Now       func() time.Time
 
 	ReadyWait     time.Duration
 	ReadyPoll     time.Duration
@@ -77,6 +79,7 @@ func main() {
 	}
 
 	app := NewApp(cfg, db, k, NewGitHubLogin(cfg.GitHubClientID, cfg.GitHubClientSecret))
+	app.Workflows = NewGitHubActions(cfg.GitHubClientID, cfg.GitHubPrivateKey)
 	// No WriteTimeout: allocate holds its response for up to 90 s.
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("0.0.0.0:%d", internal.HTTPPort),

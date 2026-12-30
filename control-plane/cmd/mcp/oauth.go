@@ -76,7 +76,7 @@ func (a *App) handleServerMetadata(w http.ResponseWriter, _ *http.Request) {
 		"token_endpoint":                                 a.Config.PublicURL + "/oauth/token",
 		"registration_endpoint":                          a.Config.PublicURL + "/oauth/register",
 		"response_types_supported":                       []string{"code"},
-		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token", grantTypeJWTBearer},
 		"token_endpoint_auth_methods_supported":          []string{"none"},
 		"code_challenge_methods_supported":               []string{"S256"},
 		"authorization_response_iss_parameter_supported": true,
@@ -503,6 +503,10 @@ func (a *App) handleToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_target", "resource must be "+a.resourceURL())
 		return
 	}
+	if form.Get("grant_type") == grantTypeJWTBearer {
+		a.handleWorkflowToken(w, r, form)
+		return
+	}
 	access, accessHash, err1 := newSecret(agentTokenPrefix)
 	refresh, refreshHash, err2 := newSecret(refreshTokenPrefix)
 	if err1 != nil || err2 != nil {
@@ -556,7 +560,7 @@ func (a *App) handleToken(w http.ResponseWriter, r *http.Request) {
 		slog.Debug("OAuth tokens refreshed", "client_id", grant.ClientID)
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type",
-			"grant_type must be authorization_code or refresh_token")
+			"grant_type must be authorization_code, refresh_token or "+grantTypeJWTBearer)
 		return
 	}
 

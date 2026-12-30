@@ -93,7 +93,9 @@ func (f *FakeMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (inte
 func (f *FakeMCPDB) InsertOAuthClient(ctx context.Context, c internal.MCPOAuthClient) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.OAuthClients[c.ID] = c
+	if _, ok := f.OAuthClients[c.ID]; !ok {
+		f.OAuthClients[c.ID] = c
+	}
 	return nil
 }
 
