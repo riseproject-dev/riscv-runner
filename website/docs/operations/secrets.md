@@ -45,8 +45,6 @@ GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only),
 | GitHub secret | Secret Manager copy (ID) | Used by |
 |---|---|---|
 | `SCW_SECRET_KEY` | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`) | the control-plane deploy, which also gives it to the containers |
-| `RISCV_RUNNER_STAGING_K8S_KUBECONFIG_GH_DEPLOY` | `rise-riscv-runner-kubeconfig-staging-gh-deploy` (`a8b0d918-39fa-4c1a-827c-2849ac4d43e1`) | staging device-plugin deploy |
-| `RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY` | `rise-riscv-runner-kubeconfig-gh-deploy` (`a37829b7-3482-4615-86a2-745c8d740aab`) | prod device-plugin deploy |
 | `RISEPROJECT_GHA_TESTING_APP_CLIENT_ID`, `RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY` | none | `deploy-runner.yml` (`test-runner`): GitHub App with `administration: write` on this repository, to register the smoke-test runner |
 | `RISCV_RUNNER_SAMPLE_ACCESS_TOKEN`, `RISCV_RUNNER_SAMPLE_STAGING_ACCESS_TOKEN` | none | both deploy workflows: PATs that trigger the sample workflow after a deploy |
 

@@ -48,7 +48,6 @@ scw secret version create 04c93d80-9ae9-4269-a089-f471dc88e5a5 data=@$T/gh-app d
 
 ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-deploy.conf > $T/gh-deploy
 scw secret version create a37829b7-3482-4615-86a2-745c8d740aab data=@$T/gh-deploy disable-previous=true region=fr-par
-gh secret set RISCV_RUNNER_PROD_K8S_KUBECONFIG_GH_DEPLOY --org riseproject-dev --visibility selected --repos riscv-runner < $T/gh-deploy
 
 rm -rf $T
 ```
@@ -95,7 +94,7 @@ That query should return nothing. The device plugin patches only the `board` key
 RBAC is configured automatically by `scw.py control-plane create`. Two user identities matter:
 
 - **`gh-app`**: used by the `scheduler` and `mcp` containers. `edit` access plus `nodes: list` for capacity checks. Stored in Scaleway Secret Manager.
-- **`gh-deploy`**: used by CI. `cluster-admin`. Stored as the `RISCV_RUNNER_{STAGING,PROD}_K8S_KUBECONFIG_GH_DEPLOY` GitHub secret, with a copy in Secret Manager.
+- **`gh-deploy`**: used by CI. `cluster-admin`. Stored in Scaleway Secret Manager.
 
 Changing either one is covered in [Secrets](secrets#kubernetes).
 

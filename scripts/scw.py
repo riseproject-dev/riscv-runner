@@ -1564,7 +1564,6 @@ def cmd_control_plane_create(args):
     print(f"scw secret version create {app_secret} data=@$T/gh-app disable-previous=true region=fr-par")
     print(f"ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-deploy.conf > $T/gh-deploy")
     print(f"scw secret version create {deploy_secret} data=@$T/gh-deploy disable-previous=true region=fr-par")
-    print(f"gh secret set RISCV_RUNNER_{'STAGING' if staging else 'PROD'}_K8S_KUBECONFIG_GH_DEPLOY --org riseproject-dev --visibility selected --repos riscv-runner < $T/gh-deploy")
     print("rm -rf $T")
 
     print(f"\n{'='*60}")
