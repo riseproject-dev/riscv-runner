@@ -226,16 +226,24 @@ func TestMCPDB_Postgres(t *testing.T) {
 		t.Errorf("names = %v %v", names, err)
 	}
 
-	if _, err := db.pool.Exec(ctx, `INSERT INTO tokens (id, github_id, description, max_machines, max_lifetime)
-		VALUES ('gh-alice', 42, 'alice', 1, '1 hour')`); err != nil {
+	if len(tok.Configs) != 0 {
+		t.Errorf("placeholder grants = %v", tok.Configs)
+	}
+	if _, err := db.pool.Exec(ctx, `INSERT INTO tokens (id, github_id, description, max_machines, max_lifetime, configs)
+		VALUES ('gh-alice', 42, 'alice', 3, '1 hour', '{spacemit-k3}')`); err != nil {
 		t.Fatal(err)
 	}
-	alice, ok, err := db.GetTokenByGitHubID(ctx, 42)
-	if err != nil || !ok || alice.ID != "gh-alice" || alice.MaxLifetime != time.Hour {
-		t.Fatalf("github token = %+v ok=%v err=%v", alice, ok, err)
+	alice, err := db.EnsureGitHubToken(ctx, 42, "renamed")
+	if err != nil || alice.ID != "gh-alice" || alice.Description != "alice" || alice.MaxMachines != 3 ||
+		alice.MaxLifetime != time.Hour || len(alice.Configs) != 1 || alice.Configs[0] != "spacemit-k3" {
+		t.Fatalf("existing github token = %+v err=%v", alice, err)
 	}
-	if _, ok, err := db.GetTokenByGitHubID(ctx, 43); ok || err != nil {
-		t.Errorf("unknown github id: ok=%v err=%v", ok, err)
+	for range 2 {
+		bob, err := db.EnsureGitHubToken(ctx, 43, "bob")
+		if err != nil || bob.ID != "gh-43" || bob.Description != "GitHub user bob" || bob.Disabled || len(bob.Configs) != 0 ||
+			bob.MaxMachines != MCPDefaultMaxMachines || bob.MaxLifetime != MCPDefaultMaxLifetime {
+			t.Fatalf("new github token = %+v err=%v", bob, err)
+		}
 	}
 
 	client := MCPOAuthClient{ID: "c1", Name: "agent", RedirectURIs: []string{"http://localhost/cb", "http://127.0.0.1/cb"}, CreatedAt: now}

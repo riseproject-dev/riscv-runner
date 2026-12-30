@@ -342,15 +342,15 @@ func (a *App) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GitHub sign-in failed. Start again from the agent.", http.StatusBadGateway)
 		return
 	}
-	tok, ok, err := a.DB.GetTokenByGitHubID(ctx, id.ID)
+	tok, err := a.DB.EnsureGitHubToken(ctx, id.ID, id.Login)
 	if err != nil {
 		slog.Error("GitHub user lookup failed", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if !ok || tok.Disabled {
-		slog.Warn("OAuth sign-in refused", "github_id", id.ID, "github_login", id.Login,
-			"known", ok, "client_id", req.ClientID, "remote", remoteAddr(r))
+	if tok.Disabled {
+		slog.Warn("OAuth sign-in refused", "token_id", tok.ID, "github_id", id.ID, "github_login", id.Login,
+			"client_id", req.ClientID, "remote", remoteAddr(r))
 		deny("GitHub user " + id.Login + " is not allowed to use this service")
 		return
 	}

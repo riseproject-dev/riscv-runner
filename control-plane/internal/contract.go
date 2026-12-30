@@ -171,7 +171,9 @@ type MCPDB interface {
 
 	// GetTokenByHash resolves a static agent token.
 	GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error)
-	GetTokenByGitHubID(ctx context.Context, githubID int64) (MCPToken, bool, error)
+	// EnsureGitHubToken returns the row of a GitHub user, creating it with
+	// the default quota and no grant at the first sign-in.
+	EnsureGitHubToken(ctx context.Context, githubID int64, login string) (MCPToken, error)
 	// GetTokenByAccessHash resolves an OAuth access token to its user and
 	// its expiry. The caller checks the expiry and the disabled flag.
 	GetTokenByAccessHash(ctx context.Context, hash []byte) (MCPToken, time.Time, bool, error)

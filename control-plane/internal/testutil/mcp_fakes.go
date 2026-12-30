@@ -18,7 +18,7 @@ type FakeMCPDB struct {
 	mu sync.Mutex
 
 	TokensByHash map[string]internal.MCPToken
-	// TokensByGitHubID are the users allowed to sign in.
+	// TokensByGitHubID are the users who signed in, or were set up before.
 	TokensByGitHubID map[int64]internal.MCPToken
 	Machines         map[string]internal.MCPMachine
 	OAuthClients     map[string]internal.MCPOAuthClient
@@ -77,11 +77,18 @@ func (f *FakeMCPDB) tokenLocked(id string) (internal.MCPToken, bool) {
 	return internal.MCPToken{}, false
 }
 
-func (f *FakeMCPDB) GetTokenByGitHubID(ctx context.Context, githubID int64) (internal.MCPToken, bool, error) {
+func (f *FakeMCPDB) EnsureGitHubToken(ctx context.Context, githubID int64, login string) (internal.MCPToken, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.TokensByGitHubID[githubID]
-	return t, ok, nil
+	if !ok {
+		t = internal.MCPToken{
+			ID: fmt.Sprintf("gh-%d", githubID), Description: "GitHub user " + login,
+			MaxMachines: internal.MCPDefaultMaxMachines, MaxLifetime: internal.MCPDefaultMaxLifetime,
+		}
+		f.TokensByGitHubID[githubID] = t
+	}
+	return t, nil
 }
 
 func (f *FakeMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (internal.MCPToken, time.Time, bool, error) {

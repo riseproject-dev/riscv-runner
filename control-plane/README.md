@@ -121,9 +121,9 @@ The machine configs offered to agents are the `MCPMachineConfigs` table in [`int
 An agent authenticates to `/mcp` with a bearer token that resolves to a row of the `tokens` table, in one of two ways:
 
 - A static token, whose SHA-256 is in the row.
-- An access token obtained by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. The user must have a `tokens` row with that `github_id`. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
+- An access token obtained by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. Any GitHub user may sign in: the first sign-in creates their `tokens` row with the default quota. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
 
-Authorization codes are only sent to loopback URLs or to those listed in `MCP_OAUTH_REDIRECT_URIS`. Registration is unauthenticated and not rate limited; the reaper deletes clients that hold no session after 30 days. Adding or removing users is in the [runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks#mcp-users).
+Authorization codes are only sent to loopback URLs or to those listed in `MCP_OAUTH_REDIRECT_URIS`. Registration is unauthenticated and not rate limited; the reaper deletes clients that hold no session after 30 days. A config of `MCPMachineConfigs` is either `Public` or reserved to the rows that list it in `configs`; the others do not see it in `list_configs`. Granting hardware, changing quotas and blocking users are in the [runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks#mcp-users).
 
 What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow one machine):
 
@@ -136,7 +136,7 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 | `Machine reserved`, `Machine pod created`, `Machine scheduled`, `Machine ready`, `Machine allocated`, `Machine finished` | The lifecycle of one machine, with timings |
 | `Reaper ended machine` | A machine reclaimed by the reaper, with the reason and the pod state it was judged by |
 | `OAuth client registered`, `OAuth consent given`, `OAuth consent denied`, `OAuth tokens issued` | The steps of one sign-in, with the client ID and, once known, the token ID and GitHub login |
-| `OAuth sign-in refused`, `OAuth code refused`, `OAuth refresh refused` | A GitHub user who is not allowed, or a bad code or refresh token (`WARN`) |
+| `OAuth sign-in refused`, `OAuth code refused`, `OAuth refresh refused` | A GitHub user whose row is disabled, or a bad code or refresh token (`WARN`) |
 | `Agent token rejected`, `Unknown pod token on runner API`, `Key lookup rejected` | Authentication failures (`WARN`). A rejected key lookup carries the reason, and means agents cannot SSH in: check `MCP_JB_HOST_KEYS` against the jumpbox host keys |
 | `HTTP request` | The access log: `ERROR` for 5xx, `WARN` for 401 and 403, `INFO` for other 4xx. Successful requests, health checks included, are logged at `DEBUG` only |
 

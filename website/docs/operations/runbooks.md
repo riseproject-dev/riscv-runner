@@ -109,22 +109,7 @@ The CLI renders a chronological table with rule-based diagnosis hints. Common di
 
 ## MCP users
 
-A person uses the MCP allocation service by signing in with GitHub from their agent. Signing in is by allowlist: it works only for a GitHub user who has a row in the `tokens` table of the stage (`mcp-prod` or `mcp-staging`, see [MCP schemas](../architecture/database#mcp-schemas)). The row also sets the quota. `mcp` reads the table at each request, so none of this needs a deploy.
-
-Open a database session as in [Inspecting database state](#inspecting-database-state). The statements below are written for prod.
-
-**Allow a user.** The row is keyed by the numeric GitHub ID, which survives a rename of the account. Read it from the login:
-
-```sh
-gh api users/<login> --jq .id
-```
-
-```sql
-INSERT INTO "mcp-prod".tokens (id, github_id, description, max_machines, max_lifetime)
-VALUES ('gh-<login>', <id>, '<login>: <who they are and why they have access>', 2, '8 hours');
-```
-
-`max_machines` is how many machines the user may hold at once, and `max_lifetime` how long one machine may live. The user then adds the server to their agent and signs in:
+A person uses the MCP allocation service by signing in with GitHub from their agent:
 
 ```sh
 claude mcp add --transport http rise-riscv <MCP_PUBLIC_URL>/mcp
@@ -132,24 +117,65 @@ claude mcp add --transport http rise-riscv <MCP_PUBLIC_URL>/mcp
 
 In Claude Code, `/mcp` then **Authenticate** opens the GitHub page, followed by a consent page served by `mcp`.
 
-**Change a quota.**
+Any GitHub user may sign in. The first sign-in creates a row in the `tokens` table of the stage (`mcp-prod` or `mcp-staging`, see [MCP schemas](../architecture/database#mcp-schemas)), named `gh-<numeric GitHub ID>`, with the default quota (one machine at a time, four hours per machine) and access to the public configs only. Today the one public config is `scaleway-em-rv1`. Every other config needs a grant on the user's row. `mcp` reads the table at each request, so none of this needs a deploy.
 
-```sql
-UPDATE "mcp-prod".tokens SET max_machines = 4 WHERE id = 'gh-<login>';
+Open a database session as in [Inspecting database state](#inspecting-database-state). The statements below are written for prod.
+
+**Find a user's row.** Rows are keyed by the numeric GitHub ID, which survives a rename of the account. Read it from the login:
+
+```sh
+gh api users/<login> --jq .id
 ```
 
-**Remove a user.** Disabling the row takes effect at the user's next request: every agent of the user is refused, signing in again is refused, and the row stays for the history of its machines.
+```sql
+SELECT id, description, max_machines, max_lifetime, configs, disabled
+FROM "mcp-prod".tokens WHERE github_id = <id>;
+```
+
+No row means the user has not signed in yet.
+
+**Grant special hardware.** Add the config name, as `list_configs` shows it, to the user's row. The user sees it at their next `list_configs`:
 
 ```sql
-UPDATE "mcp-prod".tokens SET disabled = true WHERE id = 'gh-<login>';
+UPDATE "mcp-prod".tokens SET configs = array_append(configs, 'spacemit-k3')
+WHERE github_id = <id> AND NOT 'spacemit-k3' = ANY(configs);
+```
+
+To grant it before the user's first sign-in, create the row. Signing in then reuses it:
+
+```sql
+INSERT INTO "mcp-prod".tokens (id, github_id, description, max_machines, max_lifetime, configs)
+VALUES ('gh-<id>', <id>, 'GitHub user <login>', 1, '4 hours', '{spacemit-k3}');
+```
+
+To take a grant back:
+
+```sql
+UPDATE "mcp-prod".tokens SET configs = array_remove(configs, 'spacemit-k3') WHERE github_id = <id>;
+```
+
+Machines of that config the user already holds keep running until their lease ends. A static token is granted configs the same way, by its `id`.
+
+**Change a quota.** `max_machines` is how many machines the user may hold at once, and `max_lifetime` how long one machine may live:
+
+```sql
+UPDATE "mcp-prod".tokens SET max_machines = 4, max_lifetime = '8 hours' WHERE github_id = <id>;
+```
+
+**Block a user.** Disabling the row takes effect at the user's next request: every agent of the user is refused, and so is signing in again. Do not delete the row: the next sign-in would create a fresh one.
+
+```sql
+UPDATE "mcp-prod".tokens SET disabled = true WHERE github_id = <id>;
 ```
 
 Machines the user already holds keep running until their lease ends. To end them now, see step 5 of [MCP sign-in tokens](secrets#mcp-sign-in-tokens).
 
+**Make a config public, or restricted.** Set the `Public` field of its entry in `MCPMachineConfigs` ([`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go)) and deploy.
+
 **See who is signed in.**
 
 ```sql
-SELECT t.id, c.name AS agent, g.created_at, g.refresh_expires_at
+SELECT t.id, t.description, c.name AS agent, g.created_at, g.refresh_expires_at
 FROM "mcp-prod".oauth_grants g
 JOIN "mcp-prod".tokens t ON t.id = g.token_id
 JOIN "mcp-prod".oauth_clients c ON c.id = g.client_id
@@ -160,11 +186,12 @@ ORDER BY g.created_at;
 
 | Log message | Meaning |
 |---|---|
-| `OAuth sign-in refused` with `known=false` | The GitHub user has no row. Compare `github_id` in the log line with the row |
-| `OAuth sign-in refused` with `known=true` | The row is disabled |
+| `OAuth sign-in refused` | The user's row is disabled |
 | `GitHub sign-in failed` | GitHub refused the code or the client secret. If it happens for every user, check the client secret (see [MCP sign-in client secret](secrets#mcp-sign-in-client-secret)) and the callback URL below |
 | no line at all, and GitHub shows "The redirect_uri is not associated with this application" | `<MCP_PUBLIC_URL>/oauth/github/callback` is missing from the **Callback URL** list of [the MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) |
 | no line at all, and the agent reports that the server does not support sign-in | `MCP_GITHUB_CLIENT_ID` is empty for that stage, or `MCP_PUBLIC_URL` is not the URL the user added to the agent |
+
+**A user does not see a config.** `list_configs` only returns the public configs and those in the `configs` of the user's row. An `allocate` of any other answers `unknown_config`.
 
 ## Changing the public URL of the MCP service
 

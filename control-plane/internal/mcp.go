@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,6 +49,9 @@ type MCPMachineConfig struct {
 	Name        string
 	Description string
 	Selector    NodeSelector
+	// Public configs are open to every token. The others need the config
+	// name in MCPToken.Configs.
+	Public bool
 }
 
 // MCPMachineConfigs lists what agents may allocate. Names are part of the public
@@ -56,6 +61,7 @@ var MCPMachineConfigs = []MCPMachineConfig{
 		Name:        BoardScalewayEMRV1,
 		Description: "Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC)",
 		Selector:    NodeSelector{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
+		Public:      true,
 	},
 	{
 		Name:        BoardSpacemitK3,
@@ -83,6 +89,12 @@ const (
 	MCPSecretDir = "/etc/rise-riscv-runner/secret"
 )
 
+// Quota of the tokens row created when a GitHub user first signs in.
+const (
+	MCPDefaultMaxMachines = 1
+	MCPDefaultMaxLifetime = 4 * time.Hour
+)
+
 // MCPToken is one row of the tokens table.
 type MCPToken struct {
 	ID          string
@@ -90,6 +102,13 @@ type MCPToken struct {
 	MaxMachines int
 	MaxLifetime time.Duration
 	Disabled    bool
+	// Configs are the non-public machine configs granted to this token.
+	Configs []string
+}
+
+// MayUse reports whether the token may list and allocate the config.
+func (t MCPToken) MayUse(c MCPMachineConfig) bool {
+	return c.Public || slices.Contains(t.Configs, c.Name)
 }
 
 // MCPOAuthClient is one row of the oauth_clients table: an agent that
@@ -282,12 +301,13 @@ func (d *pgMCPDB) updateMachine(ctx context.Context, sql string, args ...any) (M
 	return m, err
 }
 
-const tokenColumns = `t.id, t.description, t.max_machines, EXTRACT(EPOCH FROM t.max_lifetime)::float8, t.disabled`
+const tokenColumns = `t.id, t.description, t.max_machines, EXTRACT(EPOCH FROM t.max_lifetime)::float8,
+	t.disabled, t.configs`
 
 func scanToken(row pgx.Row, extra ...any) (MCPToken, bool, error) {
 	var t MCPToken
 	var lifetimeSecs float64
-	dest := append([]any{&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled}, extra...)
+	dest := append([]any{&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled, &t.Configs}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPToken{}, false, nil
@@ -304,9 +324,17 @@ func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bo
 		`SELECT `+tokenColumns+` FROM tokens t WHERE t.token_hash = $1`, hash))
 }
 
-func (d *pgMCPDB) GetTokenByGitHubID(ctx context.Context, githubID int64) (MCPToken, bool, error) {
-	return scanToken(d.q(ctx).QueryRow(ctx,
-		`SELECT `+tokenColumns+` FROM tokens t WHERE t.github_id = $1`, githubID))
+// The no-op update makes RETURNING yield the row an operator or an earlier
+// sign-in already created, with its own ID, quota and grants.
+func (d *pgMCPDB) EnsureGitHubToken(ctx context.Context, githubID int64, login string) (MCPToken, error) {
+	t, _, err := scanToken(d.q(ctx).QueryRow(ctx, `
+		INSERT INTO tokens AS t (id, github_id, description, max_machines, max_lifetime)
+		VALUES ($1, $2, $3, $4, make_interval(secs => $5))
+		ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+		RETURNING `+tokenColumns,
+		"gh-"+strconv.FormatInt(githubID, 10), githubID, "GitHub user "+login,
+		MCPDefaultMaxMachines, MCPDefaultMaxLifetime.Seconds()))
+	return t, err
 }
 
 func (d *pgMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (MCPToken, time.Time, bool, error) {

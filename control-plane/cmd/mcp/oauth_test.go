@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,10 +55,12 @@ func newOAuthEnv(t *testing.T) *testEnv {
 	e.app.Config.PublicURL = e.srv.URL
 	e.app.Login = fakeLogin{users: map[string]Identity{
 		"alice-code":    {ID: 1, Login: "alice"},
-		"mallory-code":  {ID: 2, Login: "mallory"},
+		"bob-code":      {ID: 2, Login: "bob"},
 		"disabled-code": {ID: 3, Login: "gone"},
 	}}
-	e.db.TokensByGitHubID[1] = internal.MCPToken{ID: "gh-alice", MaxMachines: 1, MaxLifetime: time.Hour}
+	e.db.TokensByGitHubID[1] = internal.MCPToken{
+		ID: "gh-alice", MaxMachines: 1, MaxLifetime: time.Hour, Configs: []string{"spacemit-k3"},
+	}
 	e.db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-gone", MaxMachines: 1, MaxLifetime: time.Hour, Disabled: true}
 	h = e.app.Routes()
 	return e
@@ -136,7 +139,7 @@ func (e *testEnv) signIn(t *testing.T, b *browser, authorizeURL, githubCode, act
 		return next
 	}
 	resp, body = b.do(http.MethodGet, e.srv.URL+next.String(), nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "alice") || !strings.Contains(body, "Test &lt;agent&gt;") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Signed in to GitHub as") || !strings.Contains(body, "Test &lt;agent&gt;") {
 		t.Fatalf("consent page: status %d: %s", resp.StatusCode, body)
 	}
 	if resp.Header.Get("X-Frame-Options") != "DENY" {
@@ -320,6 +323,50 @@ func TestOAuth_SignInAndRefresh(t *testing.T) {
 	}
 }
 
+// Any GitHub user may sign in. A first sign-in gets the default quota and
+// the public configs only; the others need a grant on the row.
+func TestOAuth_NewUserAndGrants(t *testing.T) {
+	e := newOAuthEnv(t)
+	clientID := e.register(t, "http://localhost/callback")
+	configsOf := func(githubCode string) []string {
+		t.Helper()
+		back := e.signIn(t, &browser{t: t}, e.authorizeURL(clientID, nil), githubCode, "approve")
+		status, tok := e.token(t, codeForm(clientID, back.Query().Get("code")))
+		if status != http.StatusOK {
+			t.Fatalf("%s: token status %d", githubCode, status)
+		}
+		cs := e.client(t, tok.AccessToken, nil)
+		var out ListConfigsOutput
+		if code := call(t, cs, "list_configs", struct{}{}, &out); code != "" {
+			t.Fatalf("%s: list_configs: %s", githubCode, code)
+		}
+		var names []string
+		for _, c := range out.Configs {
+			names = append(names, c.Name)
+		}
+		wantK3 := ""
+		if !slices.Contains(names, "spacemit-k3") {
+			wantK3 = codeUnknownConfig
+		}
+		if code := call(t, cs, "allocate", AllocateInput{Config: "spacemit-k3"}, nil); code != wantK3 {
+			t.Errorf("%s: allocate spacemit-k3 = %q, want %q", githubCode, code, wantK3)
+		}
+		return names
+	}
+	e.bootPods(t)
+
+	if got := configsOf("bob-code"); !slices.Equal(got, []string{"scaleway-em-rv1"}) {
+		t.Errorf("new user sees %v", got)
+	}
+	bob := e.db.TokensByGitHubID[2]
+	if bob.ID != "gh-2" || bob.MaxMachines != internal.MCPDefaultMaxMachines || bob.MaxLifetime != internal.MCPDefaultMaxLifetime {
+		t.Errorf("row of the new user = %+v", bob)
+	}
+	if got := configsOf("alice-code"); !slices.Equal(got, []string{"scaleway-em-rv1", "spacemit-k3"}) {
+		t.Errorf("granted user sees %v", got)
+	}
+}
+
 func TestOAuth_DisabledUserLosesAccess(t *testing.T) {
 	e := newOAuthEnv(t)
 	clientID, code := e.approvedCode(t)
@@ -373,14 +420,12 @@ func TestOAuth_SignInRefusals(t *testing.T) {
 	e := newOAuthEnv(t)
 	clientID := e.register(t, "http://localhost/callback")
 
-	for _, code := range []string{"mallory-code", "disabled-code"} {
-		back := e.signIn(t, &browser{t: t}, e.authorizeURL(clientID, nil), code, "approve")
-		if back.Query().Get("error") != "access_denied" || back.Query().Get("code") != "" {
-			t.Errorf("%s: redirected to %s", code, back)
-		}
+	back := e.signIn(t, &browser{t: t}, e.authorizeURL(clientID, nil), "disabled-code", "approve")
+	if back.Query().Get("error") != "access_denied" || back.Query().Get("code") != "" {
+		t.Errorf("disabled user: redirected to %s", back)
 	}
 
-	back := e.signIn(t, &browser{t: t}, e.authorizeURL(clientID, nil), "alice-code", "deny")
+	back = e.signIn(t, &browser{t: t}, e.authorizeURL(clientID, nil), "alice-code", "deny")
 	if back.Query().Get("error") != "access_denied" || back.Query().Get("code") != "" {
 		t.Errorf("deny: redirected to %s", back)
 	}

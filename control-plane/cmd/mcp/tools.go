@@ -223,9 +223,11 @@ func keepaliveSchema() *jsonschema.Schema {
 	return s
 }
 
-func (a *App) findConfig(name string) (internal.MCPMachineConfig, bool) {
+// findConfig hides the configs the token has no grant for behind the same
+// miss as unknown names.
+func (a *App) findConfig(tok internal.MCPToken, name string) (internal.MCPMachineConfig, bool) {
 	for _, c := range a.Config.MachineConfigs {
-		if c.Name == name {
+		if c.Name == name && tok.MayUse(c) {
 			return c, true
 		}
 	}
@@ -233,11 +235,15 @@ func (a *App) findConfig(name string) (internal.MCPMachineConfig, bool) {
 }
 
 func (a *App) listConfigs(ctx context.Context, req *mcp.CallToolRequest, _ ListConfigsInput) (ListConfigsOutput, error) {
-	if _, err := tokenFrom(req); err != nil {
+	tok, err := tokenFrom(req)
+	if err != nil {
 		return ListConfigsOutput{}, err
 	}
 	out := ListConfigsOutput{Configs: []ConfigInfo{}}
 	for _, c := range a.Config.MachineConfigs {
+		if !tok.MayUse(c) {
+			continue
+		}
 		capacity, err := a.Kube.AvailableSlots(ctx, c.Selector)
 		if err != nil {
 			return ListConfigsOutput{}, err

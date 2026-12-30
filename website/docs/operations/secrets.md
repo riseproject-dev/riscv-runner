@@ -886,7 +886,7 @@ The statements are written for prod. For staging, use the schema `"mcp-staging"`
    ssh -t root@$CP "psql '$(cat pg-url)'"
    ```
 
-3. If the tokens of one user leaked, find the ID of the user's row from the GitHub login in its description, or from the `token_id` of the `OAuth tokens issued` log lines:
+3. If the tokens of one user leaked, find the ID of the user's row. It is `gh-` followed by the numeric GitHub ID unless the row was created by hand, and the `OAuth tokens issued` log lines carry it as `token_id` next to the GitHub login:
 
    ```sql
    SELECT id, github_id, description, disabled FROM "mcp-prod".tokens WHERE github_id IS NOT NULL;
@@ -923,7 +923,7 @@ The statements are written for prod. For staging, use the schema `"mcp-staging"`
    \q
    ```
 
-Deleting sessions does not stop a user from signing in again. To keep a user out, see [MCP users](runbooks#mcp-users).
+Deleting sessions does not stop anyone from signing in again, the holder of a leaked token excepted: signing in takes the user's GitHub account. To keep a user out, see [MCP users](runbooks#mcp-users).
 
 ## If a deploy fails
 

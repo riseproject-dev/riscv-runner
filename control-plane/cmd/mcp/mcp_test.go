@@ -30,7 +30,10 @@ const (
 	otherToken       = "riscv_runner_agent_other"
 )
 
-var testSel = internal.NodeSelector{Board: internal.BoardScalewayEMRV1, Provider: internal.ProviderScaleway}
+var (
+	testSel   = internal.NodeSelector{Board: internal.BoardScalewayEMRV1, Provider: internal.ProviderScaleway}
+	testK3Sel = internal.NodeSelector{Board: internal.BoardSpacemitK3, Provider: internal.ProviderRISE}
+)
 
 type testEnv struct {
 	app  *App
@@ -66,25 +69,29 @@ func newTestEnv(t *testing.T) *testEnv {
 		ID: "placeholder", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
 	}
 	db.TokensByHash[string(hashToken(otherToken))] = internal.MCPToken{
-		ID: "other", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
+		ID: "other", MaxMachines: 2, MaxLifetime: 8 * time.Hour, Configs: []string{"spacemit-k3"},
 	}
 	db.TokensByHash[string(hashToken("disabled"))] = internal.MCPToken{
 		ID: "disabled", MaxMachines: 2, MaxLifetime: 8 * time.Hour, Disabled: true,
 	}
 	kube := testutil.NewFakeKube()
 	kube.SlotsByPool[testSel.Key()] = 4
+	kube.SlotsByPool[testK3Sel.Key()] = 1
 	jbKey := testHostSigner(t)
 
 	base := internal.Config{Prod: false}
 	base.ApplyStage()
 	cfg := Config{
-		Config:         base,
-		KeyType:        "rsa-2048",
-		JBHostKeys:     []string{authorizedKey(jbKey.PublicKey())},
-		JBHost:         "jumpbox.example",
-		JBPort:         22,
-		PublicURL:      "https://as.example",
-		MachineConfigs: []internal.MCPMachineConfig{{Name: "scaleway-em-rv1", Description: "EM-RV1", Selector: testSel}},
+		Config:     base,
+		KeyType:    "rsa-2048",
+		JBHostKeys: []string{authorizedKey(jbKey.PublicKey())},
+		JBHost:     "jumpbox.example",
+		JBPort:     22,
+		PublicURL:  "https://as.example",
+		MachineConfigs: []internal.MCPMachineConfig{
+			{Name: "scaleway-em-rv1", Description: "EM-RV1", Selector: testSel, Public: true},
+			{Name: "spacemit-k3", Description: "K3", Selector: testK3Sel},
+		},
 	}
 	cfg.RunnerImage = cfg.DefaultRunnerImage()
 	app := NewApp(cfg, db, kube)
