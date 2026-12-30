@@ -24,7 +24,9 @@ type App struct {
 	Config Config
 	DB     internal.MCPDB
 	Kube   internal.KubeClient
-	Now    func() time.Time
+	// Login is nil when sign-in is not configured: only static tokens work.
+	Login IdentityProvider
+	Now   func() time.Time
 
 	ReadyWait     time.Duration
 	ReadyPoll     time.Duration
@@ -75,6 +77,9 @@ func main() {
 	}
 
 	app := NewApp(cfg, db, k)
+	if cfg.GitHubClientID != "" {
+		app.Login = NewGitHubLogin(cfg.GitHubClientID, cfg.GitHubClientSecret)
+	}
 	// No WriteTimeout: allocate holds its response for up to 90 s.
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("0.0.0.0:%d", internal.HTTPPort),
@@ -102,7 +107,8 @@ func main() {
 		configs = append(configs, c.Name)
 	}
 	slog.Info("Starting server", "addr", srv.Addr, "stage", cfg.Stage(), "public_url", cfg.PublicURL,
-		"key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(), "jb_host_keys", len(cfg.JBHostKeys),
+		"key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(),
+		"oauth", app.Login != nil, "jb_host_keys", len(cfg.JBHostKeys),
 		"image", cfg.RunnerImage, "schema", internal.MCPSchema(cfg.PostgresSchema),
 		"namespace", k.Namespace, "configs", configs, "log_level", cfg.LogLevel)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

@@ -76,10 +76,16 @@ func wrap[In, Out any](tool string, fn func(ctx context.Context, req *mcp.CallTo
 
 type tokenInfoKey struct{}
 
-// verifyAgentToken resolves the bearer token through the tokens table. Only the
-// hash is ever compared, so issuing real tokens later is a matter of rows.
+// verifyAgentToken resolves the bearer token to a row of the tokens table:
+// directly for a static token, through its grant for an OAuth access token.
+// Only hashes are ever compared.
 func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
-	t, ok, err := a.DB.GetTokenByHash(ctx, hashToken(token))
+	hash := hashToken(token)
+	var expires time.Time
+	t, ok, err := a.DB.GetTokenByHash(ctx, hash)
+	if err == nil && !ok {
+		t, expires, ok, err = a.DB.GetTokenByAccessHash(ctx, hash)
+	}
 	if err != nil {
 		slog.Error("Agent token lookup failed", "err", err)
 		return nil, fmt.Errorf("token lookup: %w", err)
@@ -89,7 +95,8 @@ func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Reques
 			"disabled", t.Disabled, "remote", remoteAddr(r))
 		return nil, fmt.Errorf("%w: unknown or disabled token", auth.ErrInvalidToken)
 	}
-	return &auth.TokenInfo{UserID: t.ID, Extra: map[string]any{"token": t}}, nil
+	// Static tokens carry no expiration; the middleware enforces this one.
+	return &auth.TokenInfo{UserID: t.ID, Expiration: expires, Extra: map[string]any{"token": t}}, nil
 }
 
 func tokenFrom(req *mcp.CallToolRequest) (internal.MCPToken, error) {
@@ -107,8 +114,11 @@ func (a *App) mcpHandler() http.Handler {
 		// Scaleway's envoy sidecar reaches us over loopback with the public Host,
 		// which trips the SDK's DNS-rebinding check. Bearer auth makes it moot.
 		&mcp.StreamableHTTPOptions{Stateless: true, Logger: slog.Default(), DisableLocalhostProtection: true})
-	return auth.RequireBearerToken(a.verifyAgentToken,
-		&auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	opts := &auth.RequireBearerTokenOptions{AllowMissingExpiration: true}
+	if a.Login != nil {
+		opts.ResourceMetadataURL = a.resourceMetadataURL()
+	}
+	return auth.RequireBearerToken(a.verifyAgentToken, opts)(h)
 }
 
 type ListConfigsInput struct{}

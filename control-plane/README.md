@@ -4,7 +4,7 @@ GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocati
 
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
 - `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods. Serves `/usage`, `/history`, `/jobs`, `/workers`, `/stats/weekly-usage`.
-- `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
+- `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, its OAuth authorization server (`/oauth/*`, sign-in with GitHub), plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
 - `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`, which only answers requests signed with a jumpbox host key; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
 
 Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
@@ -108,12 +108,22 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | Variable | Required | Purpose |
 |---|:-:|---|
 | `MCP_JB_HOST_KEYS` | yes | Jumpbox host public keys, one `authorized_keys` line each; copied into agent `known_hosts` and the pod secret |
-| `MCP_PUBLIC_URL` | yes | Base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL` |
+| `MCP_PUBLIC_URL` | yes | Base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL`. With sign-in on, it is also the OAuth issuer, and `MCP_PUBLIC_URL/mcp` must be the URL users add to their agent |
+| `MCP_GITHUB_CLIENT_ID` | no | Client ID of the GitHub App users sign in with. Empty turns sign-in off: only static tokens work |
+| `MCP_GITHUB_CLIENT_SECRET` | with the client ID | Its client secret, read as a secret (see above) |
+| `MCP_OAUTH_REDIRECT_URIS` | no | Comma-separated `https` callback URLs agents may register, besides `http://localhost` and `http://127.0.0.1` on any port |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
 The machine configs offered to agents are the `MCPMachineConfigs` table in [`internal/mcp.go`](internal/mcp.go).
+
+An agent authenticates to `/mcp` with a bearer token that resolves to a row of the `tokens` table, in one of two ways:
+
+- A static token, whose SHA-256 is in the row.
+- An access token obtained by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. The user must have a `tokens` row with that `github_id`. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
+
+Authorization codes are only sent to loopback URLs or to those listed in `MCP_OAUTH_REDIRECT_URIS`. Registration is unauthenticated and not rate limited; the reaper deletes clients that hold no session after 30 days. Adding or removing users is in the [runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks#mcp-users).
 
 What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow one machine):
 
@@ -125,6 +135,8 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 | `Tool call` / `Tool call refused` / `Tool call failed` | One tool call with its token ID, arguments, duration and result code. Refused is a tool error returned to the agent (`WARN`), failed is an internal error (`ERROR`) |
 | `Machine reserved`, `Machine pod created`, `Machine scheduled`, `Machine ready`, `Machine allocated`, `Machine finished` | The lifecycle of one machine, with timings |
 | `Reaper ended machine` | A machine reclaimed by the reaper, with the reason and the pod state it was judged by |
+| `OAuth client registered`, `OAuth consent given`, `OAuth consent denied`, `OAuth tokens issued` | The steps of one sign-in, with the client ID and, once known, the token ID and GitHub login |
+| `OAuth sign-in refused`, `OAuth code refused`, `OAuth refresh refused` | A GitHub user who is not allowed, or a bad code or refresh token (`WARN`) |
 | `Agent token rejected`, `Unknown pod token on runner API`, `Key lookup rejected` | Authentication failures (`WARN`). A rejected key lookup carries the reason, and means agents cannot SSH in: check `MCP_JB_HOST_KEYS` against the jumpbox host keys |
 | `HTTP request` | The access log: `ERROR` for 5xx, `WARN` for 401 and 403, `INFO` for other 4xx. Successful requests, health checks included, are logged at `DEBUG` only |
 

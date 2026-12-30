@@ -122,6 +122,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 	db := dbi.(*pgMCPDB)
 
 	for _, q := range []string{
+		`DELETE FROM oauth_clients`,
 		`DELETE FROM machines`,
 		`DELETE FROM tokens WHERE id <> 'placeholder'`,
 		`UPDATE tokens SET max_machines = 2 WHERE id = 'placeholder'`,
@@ -223,5 +224,130 @@ func TestMCPDB_Postgres(t *testing.T) {
 	names, err := db.ListActivePodNames(ctx)
 	if err != nil || len(names) != 1 || !names["m1"] {
 		t.Errorf("names = %v %v", names, err)
+	}
+
+	if _, err := db.pool.Exec(ctx, `INSERT INTO tokens (id, github_id, description, max_machines, max_lifetime)
+		VALUES ('gh-alice', 42, 'alice', 1, '1 hour')`); err != nil {
+		t.Fatal(err)
+	}
+	alice, ok, err := db.GetTokenByGitHubID(ctx, 42)
+	if err != nil || !ok || alice.ID != "gh-alice" || alice.MaxLifetime != time.Hour {
+		t.Fatalf("github token = %+v ok=%v err=%v", alice, ok, err)
+	}
+	if _, ok, err := db.GetTokenByGitHubID(ctx, 43); ok || err != nil {
+		t.Errorf("unknown github id: ok=%v err=%v", ok, err)
+	}
+
+	client := MCPOAuthClient{ID: "c1", Name: "agent", RedirectURIs: []string{"http://localhost/cb", "http://127.0.0.1/cb"}, CreatedAt: now}
+	if err := db.InsertOAuthClient(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := db.GetOAuthClient(ctx, "c1"); err != nil || !ok || got.Name != "agent" || len(got.RedirectURIs) != 2 || !got.CreatedAt.Equal(now) {
+		t.Fatalf("client = %+v ok=%v err=%v", got, ok, err)
+	}
+	if _, ok, err := db.GetOAuthClient(ctx, "nope"); ok || err != nil {
+		t.Errorf("unknown client: ok=%v err=%v", ok, err)
+	}
+
+	req := MCPOAuthRequest{
+		StateHash: []byte("state"), BrowserHash: []byte("browser"), ClientID: "c1", RedirectURI: "http://localhost:1/cb",
+		ClientState: "cs", CodeChallenge: "cc", ExpiresAt: now.Add(10 * time.Minute),
+	}
+	if err := db.InsertOAuthRequest(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.SetOAuthRequestCode(ctx, req.StateHash, []byte("code"), now.Add(time.Minute), now); ok || err != nil {
+		t.Errorf("code before user: ok=%v err=%v", ok, err)
+	}
+	if got, ok, err := db.GetOAuthRequest(ctx, req.StateHash, now); err != nil || !ok || got.TokenID != "" || got.ClientState != "cs" || string(got.BrowserHash) != "browser" {
+		t.Fatalf("request = %+v ok=%v err=%v", got, ok, err)
+	}
+	if _, ok, _ := db.GetOAuthRequest(ctx, req.StateHash, now.Add(11*time.Minute)); ok {
+		t.Error("expired request returned")
+	}
+	if ok, err := db.SetOAuthRequestUser(ctx, req.StateHash, "gh-alice", "alice", now); !ok || err != nil {
+		t.Fatalf("set user: ok=%v err=%v", ok, err)
+	}
+	if ok, _ := db.SetOAuthRequestUser(ctx, req.StateHash, "placeholder", "mallory", now); ok {
+		t.Error("user replaced")
+	}
+	if ok, err := db.SetOAuthRequestCode(ctx, req.StateHash, []byte("code"), now.Add(time.Minute), now); !ok || err != nil {
+		t.Fatalf("set code: ok=%v err=%v", ok, err)
+	}
+	if _, ok, _ := db.GetOAuthRequest(ctx, req.StateHash, now); ok {
+		t.Error("request with a code still pending")
+	}
+	taken, ok, err := db.TakeOAuthRequestByCode(ctx, []byte("code"), now)
+	if err != nil || !ok || taken.TokenID != "gh-alice" || taken.GitHubLogin != "alice" || taken.CodeChallenge != "cc" {
+		t.Fatalf("take = %+v ok=%v err=%v", taken, ok, err)
+	}
+	if _, ok, err := db.TakeOAuthRequestByCode(ctx, []byte("code"), now); ok || err != nil {
+		t.Errorf("code redeemed twice: ok=%v err=%v", ok, err)
+	}
+
+	grant := MCPOAuthGrant{
+		TokenID: "gh-alice", ClientID: "c1", AccessHash: []byte("a1"), AccessExpiresAt: now.Add(time.Hour),
+		RefreshHash: []byte("r1"), RefreshExpiresAt: now.Add(24 * time.Hour),
+	}
+	if err := db.InsertOAuthGrant(ctx, grant, now); err != nil {
+		t.Fatal(err)
+	}
+	gt, expires, ok, err := db.GetTokenByAccessHash(ctx, []byte("a1"))
+	if err != nil || !ok || gt.ID != "gh-alice" || !expires.Equal(now.Add(time.Hour)) {
+		t.Fatalf("access token = %+v %v ok=%v err=%v", gt, expires, ok, err)
+	}
+	next := grant
+	next.AccessHash, next.RefreshHash = []byte("a2"), []byte("r2")
+	other := next
+	other.ClientID = "c2"
+	if ok, err := db.RotateOAuthGrant(ctx, []byte("r1"), other, now); ok || err != nil {
+		t.Errorf("rotation by another client: ok=%v err=%v", ok, err)
+	}
+	if ok, err := db.RotateOAuthGrant(ctx, []byte("r1"), next, now); !ok || err != nil {
+		t.Fatalf("rotate: ok=%v err=%v", ok, err)
+	}
+	if ok, _ := db.RotateOAuthGrant(ctx, []byte("r1"), next, now); ok {
+		t.Error("old refresh token rotated again")
+	}
+	if _, _, ok, _ := db.GetTokenByAccessHash(ctx, []byte("a1")); ok {
+		t.Error("old access token still resolves")
+	}
+
+	if _, err := db.pool.Exec(ctx, `UPDATE tokens SET disabled = true WHERE id = 'gh-alice'`); err != nil {
+		t.Fatal(err)
+	}
+	if gt, _, ok, err := db.GetTokenByAccessHash(ctx, []byte("a2")); err != nil || !ok || !gt.Disabled {
+		t.Errorf("disabled user: %+v ok=%v err=%v", gt, ok, err)
+	}
+	if ok, _ := db.RotateOAuthGrant(ctx, []byte("r2"), next, now); ok {
+		t.Error("rotation for a disabled user")
+	}
+	if err := db.InsertOAuthGrant(ctx, grant, now); err == nil {
+		t.Error("grant for a disabled user")
+	}
+
+	if err := db.InsertOAuthRequest(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PruneOAuth(ctx, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := db.GetOAuthClient(ctx, "c1"); !ok {
+		t.Fatal("client in use pruned")
+	}
+	if err := db.DeleteOAuthRequest(ctx, req.StateHash); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PruneOAuth(ctx, now.Add(25*time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := db.GetOAuthClient(ctx, "c1"); !ok {
+		t.Fatal("recent client pruned")
+	}
+	if err := db.PruneOAuth(ctx, now.Add(25*time.Hour), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := db.GetOAuthClient(ctx, "c1"); ok {
+		t.Error("idle client kept")
 	}
 }

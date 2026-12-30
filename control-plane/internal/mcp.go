@@ -92,6 +92,41 @@ type MCPToken struct {
 	Disabled    bool
 }
 
+// MCPOAuthClient is one row of the oauth_clients table: an agent that
+// registered itself to sign users in.
+type MCPOAuthClient struct {
+	ID           string
+	Name         string
+	RedirectURIs []string
+	CreatedAt    time.Time
+}
+
+// MCPOAuthRequest is one row of the oauth_requests table: a sign-in on its
+// way from the agent through GitHub and the consent page back to the agent.
+type MCPOAuthRequest struct {
+	StateHash     []byte
+	BrowserHash   []byte
+	ClientID      string
+	RedirectURI   string
+	ClientState   string
+	CodeChallenge string
+	// TokenID and GitHubLogin are empty until GitHub has identified the user.
+	TokenID     string
+	GitHubLogin string
+	ExpiresAt   time.Time
+}
+
+// MCPOAuthGrant is one row of the oauth_grants table: the access and refresh
+// token an agent holds for a user.
+type MCPOAuthGrant struct {
+	TokenID          string
+	ClientID         string
+	AccessHash       []byte
+	AccessExpiresAt  time.Time
+	RefreshHash      []byte
+	RefreshExpiresAt time.Time
+}
+
 // MCPMachine is one row of the machines table.
 type MCPMachine struct {
 	PodName        string
@@ -247,13 +282,13 @@ func (d *pgMCPDB) updateMachine(ctx context.Context, sql string, args ...any) (M
 	return m, err
 }
 
-func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error) {
+const tokenColumns = `t.id, t.description, t.max_machines, EXTRACT(EPOCH FROM t.max_lifetime)::float8, t.disabled`
+
+func scanToken(row pgx.Row, extra ...any) (MCPToken, bool, error) {
 	var t MCPToken
 	var lifetimeSecs float64
-	err := d.q(ctx).QueryRow(ctx, `
-		SELECT id, description, max_machines, EXTRACT(EPOCH FROM max_lifetime)::float8, disabled
-		FROM tokens WHERE token_hash = $1
-	`, hash).Scan(&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled)
+	dest := append([]any{&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled}, extra...)
+	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPToken{}, false, nil
 	}
@@ -262,6 +297,142 @@ func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bo
 	}
 	t.MaxLifetime = time.Duration(lifetimeSecs * float64(time.Second))
 	return t, true, nil
+}
+
+func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error) {
+	return scanToken(d.q(ctx).QueryRow(ctx,
+		`SELECT `+tokenColumns+` FROM tokens t WHERE t.token_hash = $1`, hash))
+}
+
+func (d *pgMCPDB) GetTokenByGitHubID(ctx context.Context, githubID int64) (MCPToken, bool, error) {
+	return scanToken(d.q(ctx).QueryRow(ctx,
+		`SELECT `+tokenColumns+` FROM tokens t WHERE t.github_id = $1`, githubID))
+}
+
+func (d *pgMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (MCPToken, time.Time, bool, error) {
+	var expires time.Time
+	t, ok, err := scanToken(d.q(ctx).QueryRow(ctx, `
+		SELECT `+tokenColumns+`, g.access_expires_at
+		FROM oauth_grants g JOIN tokens t ON t.id = g.token_id
+		WHERE g.access_hash = $1
+	`, hash), &expires)
+	return t, expires, ok, err
+}
+
+func (d *pgMCPDB) InsertOAuthClient(ctx context.Context, c MCPOAuthClient) error {
+	_, err := d.q(ctx).Exec(ctx, `
+		INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES ($1, $2, $3, $4)
+	`, c.ID, c.Name, c.RedirectURIs, c.CreatedAt)
+	return err
+}
+
+func (d *pgMCPDB) GetOAuthClient(ctx context.Context, id string) (MCPOAuthClient, bool, error) {
+	c := MCPOAuthClient{ID: id}
+	err := d.q(ctx).QueryRow(ctx,
+		`SELECT name, redirect_uris, created_at FROM oauth_clients WHERE id = $1`, id).
+		Scan(&c.Name, &c.RedirectURIs, &c.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MCPOAuthClient{}, false, nil
+	}
+	return c, err == nil, err
+}
+
+func (d *pgMCPDB) InsertOAuthRequest(ctx context.Context, r MCPOAuthRequest) error {
+	_, err := d.q(ctx).Exec(ctx, `
+		INSERT INTO oauth_requests (state_hash, browser_hash, client_id, redirect_uri, client_state,
+		                            code_challenge, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, r.StateHash, r.BrowserHash, r.ClientID, r.RedirectURI, r.ClientState, r.CodeChallenge, r.ExpiresAt)
+	return err
+}
+
+const oauthRequestColumns = `state_hash, browser_hash, client_id, redirect_uri, client_state,
+	code_challenge, COALESCE(token_id, ''), COALESCE(github_login, ''), expires_at`
+
+func scanOAuthRequest(row pgx.Row) (MCPOAuthRequest, bool, error) {
+	var r MCPOAuthRequest
+	err := row.Scan(&r.StateHash, &r.BrowserHash, &r.ClientID, &r.RedirectURI, &r.ClientState,
+		&r.CodeChallenge, &r.TokenID, &r.GitHubLogin, &r.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MCPOAuthRequest{}, false, nil
+	}
+	return r, err == nil, err
+}
+
+func (d *pgMCPDB) GetOAuthRequest(ctx context.Context, stateHash []byte, now time.Time) (MCPOAuthRequest, bool, error) {
+	return scanOAuthRequest(d.q(ctx).QueryRow(ctx, `
+		SELECT `+oauthRequestColumns+` FROM oauth_requests
+		WHERE state_hash = $1 AND code_hash IS NULL AND expires_at > $2
+	`, stateHash, now))
+}
+
+func (d *pgMCPDB) SetOAuthRequestUser(ctx context.Context, stateHash []byte, tokenID, githubLogin string, now time.Time) (bool, error) {
+	tag, err := d.q(ctx).Exec(ctx, `
+		UPDATE oauth_requests SET token_id = $2, github_login = $3
+		WHERE state_hash = $1 AND token_id IS NULL AND expires_at > $4
+	`, stateHash, tokenID, githubLogin, now)
+	return err == nil && tag.RowsAffected() == 1, err
+}
+
+func (d *pgMCPDB) SetOAuthRequestCode(ctx context.Context, stateHash, codeHash []byte, expiresAt, now time.Time) (bool, error) {
+	tag, err := d.q(ctx).Exec(ctx, `
+		UPDATE oauth_requests SET code_hash = $2, expires_at = $3
+		WHERE state_hash = $1 AND token_id IS NOT NULL AND code_hash IS NULL AND expires_at > $4
+	`, stateHash, codeHash, expiresAt, now)
+	return err == nil && tag.RowsAffected() == 1, err
+}
+
+func (d *pgMCPDB) DeleteOAuthRequest(ctx context.Context, stateHash []byte) error {
+	_, err := d.q(ctx).Exec(ctx, `DELETE FROM oauth_requests WHERE state_hash = $1`, stateHash)
+	return err
+}
+
+func (d *pgMCPDB) TakeOAuthRequestByCode(ctx context.Context, codeHash []byte, now time.Time) (MCPOAuthRequest, bool, error) {
+	r, ok, err := scanOAuthRequest(d.q(ctx).QueryRow(ctx, `
+		DELETE FROM oauth_requests WHERE code_hash = $1
+		RETURNING `+oauthRequestColumns, codeHash))
+	if ok && !r.ExpiresAt.After(now) {
+		return MCPOAuthRequest{}, false, nil
+	}
+	return r, ok, err
+}
+
+func (d *pgMCPDB) InsertOAuthGrant(ctx context.Context, g MCPOAuthGrant, now time.Time) error {
+	tag, err := d.q(ctx).Exec(ctx, `
+		INSERT INTO oauth_grants (token_id, client_id, access_hash, access_expires_at,
+		                          refresh_hash, refresh_expires_at, created_at)
+		SELECT t.id, $2, $3, $4, $5, $6, $7 FROM tokens t WHERE t.id = $1 AND NOT t.disabled
+	`, g.TokenID, g.ClientID, g.AccessHash, g.AccessExpiresAt, g.RefreshHash, g.RefreshExpiresAt, now)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("token %q not found or disabled", g.TokenID)
+	}
+	return err
+}
+
+func (d *pgMCPDB) RotateOAuthGrant(ctx context.Context, refreshHash []byte, g MCPOAuthGrant, now time.Time) (bool, error) {
+	tag, err := d.q(ctx).Exec(ctx, `
+		UPDATE oauth_grants g
+		SET access_hash = $3, access_expires_at = $4, refresh_hash = $5, refresh_expires_at = $6
+		WHERE g.refresh_hash = $1 AND g.client_id = $2 AND g.refresh_expires_at > $7
+		  AND EXISTS (SELECT 1 FROM tokens t WHERE t.id = g.token_id AND NOT t.disabled)
+	`, refreshHash, g.ClientID, g.AccessHash, g.AccessExpiresAt, g.RefreshHash, g.RefreshExpiresAt, now)
+	return err == nil && tag.RowsAffected() == 1, err
+}
+
+func (d *pgMCPDB) PruneOAuth(ctx context.Context, now, clientsBefore time.Time) error {
+	if _, err := d.q(ctx).Exec(ctx, `DELETE FROM oauth_requests WHERE expires_at <= $1`, now); err != nil {
+		return err
+	}
+	if _, err := d.q(ctx).Exec(ctx, `DELETE FROM oauth_grants WHERE refresh_expires_at <= $1`, now); err != nil {
+		return err
+	}
+	_, err := d.q(ctx).Exec(ctx, `
+		DELETE FROM oauth_clients c
+		WHERE c.created_at < $1
+		  AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.client_id = c.id)
+		  AND NOT EXISTS (SELECT 1 FROM oauth_requests r WHERE r.client_id = c.id)
+	`, clientsBefore)
+	return err
 }
 
 func (d *pgMCPDB) CountActiveMachines(ctx context.Context, tokenID string) (int, error) {

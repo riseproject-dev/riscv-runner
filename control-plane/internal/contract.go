@@ -169,7 +169,40 @@ type CIDB interface {
 type MCPDB interface {
 	Close()
 
+	// GetTokenByHash resolves a static agent token.
 	GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error)
+	GetTokenByGitHubID(ctx context.Context, githubID int64) (MCPToken, bool, error)
+	// GetTokenByAccessHash resolves an OAuth access token to its user and
+	// its expiry. The caller checks the expiry and the disabled flag.
+	GetTokenByAccessHash(ctx context.Context, hash []byte) (MCPToken, time.Time, bool, error)
+
+	InsertOAuthClient(ctx context.Context, c MCPOAuthClient) error
+	GetOAuthClient(ctx context.Context, id string) (MCPOAuthClient, bool, error)
+
+	InsertOAuthRequest(ctx context.Context, r MCPOAuthRequest) error
+	// GetOAuthRequest returns a live request that has no code yet.
+	GetOAuthRequest(ctx context.Context, stateHash []byte, now time.Time) (MCPOAuthRequest, bool, error)
+	// SetOAuthRequestUser records who GitHub says the user is. It reports
+	// false when the request is gone, expired or already has a user.
+	SetOAuthRequestUser(ctx context.Context, stateHash []byte, tokenID, githubLogin string, now time.Time) (bool, error)
+	// SetOAuthRequestCode records the user's consent as an authorization
+	// code. It reports false unless the request has a user and no code.
+	SetOAuthRequestCode(ctx context.Context, stateHash, codeHash []byte, expiresAt, now time.Time) (bool, error)
+	DeleteOAuthRequest(ctx context.Context, stateHash []byte) error
+	// TakeOAuthRequestByCode deletes the request and returns it, so a code
+	// is redeemed at most once.
+	TakeOAuthRequestByCode(ctx context.Context, codeHash []byte, now time.Time) (MCPOAuthRequest, bool, error)
+
+	// InsertOAuthGrant fails when the user's token row is disabled.
+	InsertOAuthGrant(ctx context.Context, g MCPOAuthGrant, now time.Time) error
+	// RotateOAuthGrant replaces both tokens of the grant that holds
+	// refreshHash for g.ClientID. It reports false when there is no such
+	// live grant or its user is disabled.
+	RotateOAuthGrant(ctx context.Context, refreshHash []byte, g MCPOAuthGrant, now time.Time) (bool, error)
+	// PruneOAuth deletes expired requests and grants, and the clients
+	// registered before clientsBefore that hold neither.
+	PruneOAuth(ctx context.Context, now, clientsBefore time.Time) error
+
 	CountActiveMachines(ctx context.Context, tokenID string) (int, error)
 
 	// InsertMachine reserves m.PodName. Returns ErrDuplicatePodName when the

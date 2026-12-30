@@ -25,6 +25,11 @@ type Config struct {
 	JBPort      int
 	PublicURL   string
 	RunnerImage string
+	// GitHubClientID is empty when sign-in with GitHub is off.
+	GitHubClientID     string
+	GitHubClientSecret string
+	// OAuthRedirectURIs are the non-loopback callbacks agents may register.
+	OAuthRedirectURIs []string
 	// MachineConfigs is what agents may allocate.
 	MachineConfigs []internal.MCPMachineConfig
 }
@@ -56,6 +61,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		MachineConfigs: internal.MCPMachineConfigs,
 	}
 	cfg.LoadKube(env)
+	if cfg.GitHubClientID = env.Optional("MCP_GITHUB_CLIENT_ID", ""); cfg.GitHubClientID != "" {
+		cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
+	}
+	for _, u := range strings.Split(env.Optional("MCP_OAUTH_REDIRECT_URIS", ""), ",") {
+		if u = strings.TrimSpace(u); u != "" {
+			cfg.OAuthRedirectURIs = append(cfg.OAuthRedirectURIs, u)
+		}
+	}
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -64,6 +77,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if err := validateKeyType(cfg.KeyType); err != nil {
 		return Config{}, fmt.Errorf("MCP_SSH_KEY_TYPE: %w", err)
+	}
+	if cfg.GitHubClientID != "" && !strings.HasPrefix(cfg.PublicURL, "https://") {
+		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
+	}
+	for _, u := range cfg.OAuthRedirectURIs {
+		if !strings.HasPrefix(u, "https://") {
+			return Config{}, fmt.Errorf("MCP_OAUTH_REDIRECT_URIS: %q is not an https URL", u)
+		}
 	}
 	var err error
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {

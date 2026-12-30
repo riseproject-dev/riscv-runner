@@ -107,6 +107,74 @@ python3 scripts/trace_installation.py --job-id 56781234
 
 The CLI renders a chronological table with rule-based diagnosis hints. Common diagnoses are tabulated in [Installation Event Log § State reconstruction](../architecture/installation-events#state-reconstruction).
 
+## MCP users
+
+A person uses the MCP allocation service by signing in with GitHub from their agent. Signing in is by allowlist: it works only for a GitHub user who has a row in the `tokens` table of the stage (`mcp-prod` or `mcp-staging`, see [MCP schemas](../architecture/database#mcp-schemas)). The row also sets the quota. `mcp` reads the table at each request, so none of this needs a deploy.
+
+Open a database session as in [Inspecting database state](#inspecting-database-state). The statements below are written for prod.
+
+**Allow a user.** The row is keyed by the numeric GitHub ID, which survives a rename of the account. Read it from the login:
+
+```sh
+gh api users/<login> --jq .id
+```
+
+```sql
+INSERT INTO "mcp-prod".tokens (id, github_id, description, max_machines, max_lifetime)
+VALUES ('gh-<login>', <id>, '<login>: <who they are and why they have access>', 2, '8 hours');
+```
+
+`max_machines` is how many machines the user may hold at once, and `max_lifetime` how long one machine may live. The user then adds the server to their agent and signs in:
+
+```sh
+claude mcp add --transport http rise-riscv <MCP_PUBLIC_URL>/mcp
+```
+
+In Claude Code, `/mcp` then **Authenticate** opens the GitHub page, followed by a consent page served by `mcp`.
+
+**Change a quota.**
+
+```sql
+UPDATE "mcp-prod".tokens SET max_machines = 4 WHERE id = 'gh-<login>';
+```
+
+**Remove a user.** Disabling the row takes effect at the user's next request: every agent of the user is refused, signing in again is refused, and the row stays for the history of its machines.
+
+```sql
+UPDATE "mcp-prod".tokens SET disabled = true WHERE id = 'gh-<login>';
+```
+
+Machines the user already holds keep running until their lease ends. To end them now, see step 5 of [MCP sign-in tokens](secrets#mcp-sign-in-tokens).
+
+**See who is signed in.**
+
+```sql
+SELECT t.id, c.name AS agent, g.created_at, g.refresh_expires_at
+FROM "mcp-prod".oauth_grants g
+JOIN "mcp-prod".tokens t ON t.id = g.token_id
+JOIN "mcp-prod".oauth_clients c ON c.id = g.client_id
+ORDER BY g.created_at;
+```
+
+**A user cannot sign in.** The `mcp` logs say why:
+
+| Log message | Meaning |
+|---|---|
+| `OAuth sign-in refused` with `known=false` | The GitHub user has no row. Compare `github_id` in the log line with the row |
+| `OAuth sign-in refused` with `known=true` | The row is disabled |
+| `GitHub sign-in failed` | GitHub refused the code or the client secret. If it happens for every user, check the client secret (see [MCP sign-in client secret](secrets#mcp-sign-in-client-secret)) and the callback URL below |
+| no line at all, and GitHub shows "The redirect_uri is not associated with this application" | `<MCP_PUBLIC_URL>/oauth/github/callback` is missing from the **Callback URL** list of [the MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) |
+| no line at all, and the agent reports that the server does not support sign-in | `MCP_GITHUB_CLIENT_ID` is empty for that stage, or `MCP_PUBLIC_URL` is not the URL the user added to the agent |
+
+## Changing the public URL of the MCP service
+
+The URL users add to their agent is `MCP_PUBLIC_URL` followed by `/mcp`. The sign-in metadata is built from that variable, and agents refuse metadata that names another URL than the one they connected to. To move the service to a new URL:
+
+1. In [the MCP sign-in App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp), add `<new URL>/oauth/github/callback` to the **Callback URL** list. Keep the old one for now.
+2. Set the `MCP_PUBLIC_URL` variable of the environment to the new URL, without a trailing `/mcp`, then deploy `deploy-control-plane.yml`.
+3. Tell users to remove the server from their agent, add it again with the new URL, and sign in. Sessions opened on the old URL stop being usable from the agent's side.
+4. Remove the old callback URL from the App.
+
 ## Changing secrets
 
 The inventory of secrets and the step-by-step procedure to change them are on the [Secrets](secrets) page.

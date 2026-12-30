@@ -615,6 +615,30 @@ func TestLoadConfig(t *testing.T) {
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
 
+	if cfg.GitHubClientID != "" || cfg.OAuthRedirectURIs != nil {
+		t.Errorf("sign-in on by default: %+v", cfg)
+	}
+	env["MCP_GITHUB_CLIENT_ID"] = "Iv23x"
+	if _, err := LoadConfig(func(k string) string { return env[k] }); err == nil {
+		t.Error("client ID without a client secret accepted")
+	}
+	env["MCP_GITHUB_CLIENT_SECRET"] = "s3cret"
+	env["MCP_OAUTH_REDIRECT_URIS"] = "https://a.example/cb, https://b.example/cb"
+	cfg, err = LoadConfig(func(k string) string { return env[k] })
+	if err != nil || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) != 2 || cfg.OAuthRedirectURIs[1] != "https://b.example/cb" {
+		t.Errorf("sign-in config = %+v, %v", cfg, err)
+	}
+	for k, v := range map[string]string{"MCP_PUBLIC_URL": "http://as.example", "MCP_OAUTH_REDIRECT_URIS": "http://a.example/cb"} {
+		bad := map[string]string{}
+		for kk, vv := range env {
+			bad[kk] = vv
+		}
+		bad[k] = v
+		if _, err := LoadConfig(func(k string) string { return bad[k] }); err == nil {
+			t.Errorf("%s=%q accepted with sign-in on", k, v)
+		}
+	}
+
 	for k, v := range map[string]string{
 		"MCP_SSH_KEY_TYPE": "dsa",
 		"MCP_JB_HOST_KEYS": "not a key",
