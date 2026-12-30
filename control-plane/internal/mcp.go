@@ -44,61 +44,100 @@ const (
 	MCPFinishNoCapacity   MCPFinishReason = "no_capacity"
 )
 
-// MCPMachineConfig is one machine type offered by the allocation service.
+// MCPUserConfig is what GitHub users may allocate: how many machines, for
+// how long, and on which boards.
+type MCPUserConfig struct {
+	// UserID is a GitHub user ID. 0 is the entry of every user.
+	UserID int64
+	// MaxMachines and MaxLifetime fall back to the entry of every user when zero.
+	MaxMachines int
+	MaxLifetime time.Duration
+	// Boards come on top of those of the entry of every user.
+	Boards []NodeSelector
+}
+
+// MCPUserConfigs is the one table of who may allocate what. A board appears
+// in list_configs under its Board name, which is part of the public MCP
+// contract: two selectors of one board cannot both be listed, and renaming a
+// board breaks clients.
+var MCPUserConfigs = []MCPUserConfig{
+	{
+		UserID:      LuhenryUserID,
+		MaxMachines: 5,
+		MaxLifetime: 24 * time.Hour,
+		Boards: []NodeSelector{
+			{Board: BoardSpacemitK3, Provider: ProviderRISE},
+		},
+	},
+	{
+		// Every user.
+		MaxMachines: 1,
+		MaxLifetime: 4 * time.Hour,
+		Boards: []NodeSelector{
+			{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
+		},
+	},
+}
+
+// MCPBoardDescriptions is what list_configs says about a board.
+var MCPBoardDescriptions = map[string]string{
+	BoardScalewayEMRV1: "Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC)",
+	BoardSpacemitK3:    "SpacemiT K3 (RVA23)",
+}
+
+// MCPUserConfigFor resolves one GitHub user's quota and boards: their own
+// entry, completed by the entry of every user.
+func MCPUserConfigFor(configs []MCPUserConfig, userID int64) MCPUserConfig {
+	find := func(id int64) MCPUserConfig {
+		i := slices.IndexFunc(configs, func(c MCPUserConfig) bool { return c.UserID == id })
+		if i < 0 {
+			return MCPUserConfig{}
+		}
+		return configs[i]
+	}
+	out := find(0)
+	out.UserID = userID
+	if userID == 0 {
+		return out
+	}
+	own := find(userID)
+	if own.MaxMachines != 0 {
+		out.MaxMachines = own.MaxMachines
+	}
+	if own.MaxLifetime != 0 {
+		out.MaxLifetime = own.MaxLifetime
+	}
+	out.Boards = mcpAppendBoards(slices.Clone(out.Boards), own.Boards)
+	return out
+}
+
+// MCPBoards lists every board of the table once, those of every user first.
+func MCPBoards(configs []MCPUserConfig) []NodeSelector {
+	out := slices.Clone(MCPUserConfigFor(configs, 0).Boards)
+	for _, c := range configs {
+		out = mcpAppendBoards(out, c.Boards)
+	}
+	return out
+}
+
+func mcpAppendBoards(dst, boards []NodeSelector) []NodeSelector {
+	for _, b := range boards {
+		if !slices.Contains(dst, b) {
+			dst = append(dst, b)
+		}
+	}
+	return dst
+}
+
+// MCPMachineConfig is a board as agents see it in list_configs and allocate.
 type MCPMachineConfig struct {
 	Name        string
 	Description string
 	Selector    NodeSelector
-	// Public configs are open to every GitHub user. The others are open
-	// to the users in UserIDs only.
-	Public  bool
-	UserIDs []int64
 }
 
-// MCPMachineConfigs lists what agents may allocate. Names are part of the public
-// MCP contract (list_configs / allocate), so renaming one breaks clients.
-// UserIDs and MCPUserConfigs take GitHub user IDs. Get one with:
-//
-//	gh api users/<username> --jq '.id'
-var MCPMachineConfigs = []MCPMachineConfig{
-	{
-		Name:        BoardScalewayEMRV1,
-		Description: "Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC)",
-		Selector:    NodeSelector{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
-		Public:      true,
-	},
-	{
-		Name:        BoardSpacemitK3,
-		Description: "SpacemiT K3 (RVA23)",
-		Selector:    NodeSelector{Board: BoardSpacemitK3, Provider: ProviderRISE},
-	},
-}
-
-// MCPUserConfig is the quota of one GitHub user. A zero field keeps the default.
-type MCPUserConfig struct {
-	MaxMachines int
-	MaxLifetime time.Duration
-}
-
-// MCPUserConfigs is keyed by GitHub user ID.
-var MCPUserConfigs = map[int64]MCPUserConfig{}
-
-// Quota of a GitHub user with no entry in MCPUserConfigs.
-const (
-	MCPDefaultMaxMachines = 1
-	MCPDefaultMaxLifetime = 4 * time.Hour
-)
-
-// MCPUserQuota resolves a GitHub user's quota from configs.
-func MCPUserQuota(configs map[int64]MCPUserConfig, githubID int64) (maxMachines int, maxLifetime time.Duration) {
-	c := configs[githubID]
-	if c.MaxMachines == 0 {
-		c.MaxMachines = MCPDefaultMaxMachines
-	}
-	if c.MaxLifetime == 0 {
-		c.MaxLifetime = MCPDefaultMaxLifetime
-	}
-	return c.MaxMachines, c.MaxLifetime
+func MCPMachineConfigFor(sel NodeSelector) MCPMachineConfig {
+	return MCPMachineConfig{Name: sel.Board, Description: MCPBoardDescriptions[sel.Board], Selector: sel}
 }
 
 // The jumpbox's public address. One process serves both stages, each on its
@@ -131,12 +170,8 @@ type MCPToken struct {
 	Disabled    bool
 	// GitHubID is 0 for a static token.
 	GitHubID int64
-}
-
-// MayUse reports whether the token may list and allocate the config. Static
-// tokens are issued by hand and may use every config.
-func (t MCPToken) MayUse(c MCPMachineConfig) bool {
-	return t.GitHubID == 0 || c.Public || slices.Contains(c.UserIDs, t.GitHubID)
+	// Boards are what the token may list and allocate.
+	Boards []NodeSelector
 }
 
 // MCPOAuthClient is one row of the oauth_clients table: an agent that

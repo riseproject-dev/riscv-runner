@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -53,13 +54,6 @@ func newOAuthEnv(t *testing.T) *testEnv {
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(e.srv.Close)
 	e.app.Config.PublicURL = e.srv.URL
-	e.app.Login = fakeLogin{users: map[string]Identity{
-		"alice-code":    {ID: 1, Login: "alice"},
-		"bob-code":      {ID: 2, Login: "bob"},
-		"disabled-code": {ID: 3, Login: "gone"},
-	}}
-	e.app.Config.UserConfigs = map[int64]internal.MCPUserConfig{1: {MaxMachines: 2}}
-	e.db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-3", Disabled: true}
 	h = e.app.Routes()
 	return e
 }
@@ -241,23 +235,6 @@ func (e *testEnv) mcpStatus(t *testing.T, token string) *http.Response {
 	return resp
 }
 
-func TestOAuth_OffWithoutLogin(t *testing.T) {
-	e := newTestEnv(t)
-	for _, path := range []string{"/.well-known/oauth-authorization-server", pathProtectedResource + "/mcp", "/oauth/authorize"} {
-		resp, err := http.Get(e.srv.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: status %d, want 404", path, resp.StatusCode)
-		}
-	}
-	if h := e.mcpStatus(t, "").Header.Get("WWW-Authenticate"); strings.Contains(h, "resource_metadata") {
-		t.Errorf("challenge advertises metadata: %q", h)
-	}
-}
-
 func TestOAuth_Discovery(t *testing.T) {
 	e := newOAuthEnv(t)
 	resp := e.mcpStatus(t, "")
@@ -369,7 +346,7 @@ func TestOAuth_NewUserAndGrants(t *testing.T) {
 	if code, _ := allocate(bob, "spacemit-k3"); code != codeUnknownConfig {
 		t.Errorf("new user allocating a restricted config: %q", code)
 	}
-	if code, lifetime := allocate(bob, "scaleway-em-rv1"); code != "" || lifetime != internal.MCPDefaultMaxLifetime {
+	if code, lifetime := allocate(bob, "scaleway-em-rv1"); code != "" || lifetime != 4*time.Hour {
 		t.Errorf("new user's machine: %q, lifetime %v", code, lifetime)
 	}
 	if code, _ := allocate(bob, "scaleway-em-rv1"); code != codeQuotaExceeded {
@@ -393,16 +370,39 @@ func TestOAuth_NewUserAndGrants(t *testing.T) {
 	}
 }
 
-func TestUserQuota(t *testing.T) {
-	configs := map[int64]internal.MCPUserConfig{1: {MaxMachines: 3}, 2: {MaxLifetime: time.Hour}}
+func TestUserConfigFor(t *testing.T) {
+	em, k3, k1 := testSel, testK3Sel, internal.NodeSelector{Board: internal.BoardSpacemitK1}
+	configs := []internal.MCPUserConfig{
+		{UserID: 1, MaxMachines: 3, Boards: []internal.NodeSelector{k3, em}},
+		{UserID: 2, MaxLifetime: time.Hour, Boards: []internal.NodeSelector{k1}},
+		{MaxMachines: 1, MaxLifetime: 4 * time.Hour, Boards: []internal.NodeSelector{em}},
+	}
 	for id, want := range map[int64]internal.MCPUserConfig{
-		1: {MaxMachines: 3, MaxLifetime: internal.MCPDefaultMaxLifetime},
-		2: {MaxMachines: internal.MCPDefaultMaxMachines, MaxLifetime: time.Hour},
-		3: {MaxMachines: internal.MCPDefaultMaxMachines, MaxLifetime: internal.MCPDefaultMaxLifetime},
+		1: {UserID: 1, MaxMachines: 3, MaxLifetime: 4 * time.Hour, Boards: []internal.NodeSelector{em, k3}},
+		2: {UserID: 2, MaxMachines: 1, MaxLifetime: time.Hour, Boards: []internal.NodeSelector{em, k1}},
+		3: {UserID: 3, MaxMachines: 1, MaxLifetime: 4 * time.Hour, Boards: []internal.NodeSelector{em}},
 	} {
-		if n, d := internal.MCPUserQuota(configs, id); n != want.MaxMachines || d != want.MaxLifetime {
-			t.Errorf("user %d: %d machines, %v", id, n, d)
+		if got := internal.MCPUserConfigFor(configs, id); !reflect.DeepEqual(got, want) {
+			t.Errorf("user %d: %+v, want %+v", id, got, want)
 		}
+	}
+	if got := internal.MCPBoards(configs); !slices.Equal(got, []internal.NodeSelector{em, k3, k1}) {
+		t.Errorf("all boards = %v", got)
+	}
+}
+
+// Every board of the shipped table needs a description, and one name.
+func TestUserConfigs_Shipped(t *testing.T) {
+	if def := internal.MCPUserConfigFor(internal.MCPUserConfigs, 0); def.MaxMachines < 1 || def.MaxLifetime <= 0 || len(def.Boards) == 0 {
+		t.Errorf("entry of every user = %+v", def)
+	}
+	names := map[string]bool{}
+	for _, b := range internal.MCPBoards(internal.MCPUserConfigs) {
+		c := internal.MCPMachineConfigFor(b)
+		if !b.Valid() || c.Description == "" || names[c.Name] {
+			t.Errorf("board %+v: description %q, duplicate name %v", b, c.Description, names[c.Name])
+		}
+		names[c.Name] = true
 	}
 }
 

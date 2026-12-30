@@ -117,40 +117,36 @@ claude mcp add --transport http rise-riscv <MCP_PUBLIC_URL>/mcp
 
 In Claude Code, `/mcp` then **Authenticate** opens the GitHub page, followed by a consent page served by `mcp`.
 
-Any GitHub user may sign in, and gets the default quota (one machine at a time, four hours per machine) and the public configs. Today the one public config is `scaleway-em-rv1`. Everything beyond that is a grant in code, in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go), keyed by the numeric GitHub user ID, which survives a rename of the account:
+Any GitHub user may sign in. Who may allocate what is one table, `MCPUserConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go). Its entry without a `UserID` applies to every user: today one machine at a time, four hours per machine, on `scaleway-em-rv1`. Every other entry grants more to one GitHub user.
+
+**Grant a user more.** Users are named by their numeric GitHub ID, which survives a rename of the account:
 
 ```sh
 gh api users/<login> --jq .id
 ```
 
-A grant reaches the service at its next deploy, and the user's agent at its next request after that. The user does not sign in again.
-
-**Grant special hardware.** Add the user's ID to the `UserIDs` of the config in `MCPMachineConfigs`, with the login in a comment, and deploy:
+Add the ID next to the others in [`internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go), then an entry for the user above the one of every user:
 
 ```go
 {
-    Name:        BoardSpacemitK3,
-    Description: "SpacemiT K3 (RVA23)",
-    Selector:    NodeSelector{Board: BoardSpacemitK3, Provider: ProviderRISE},
-    UserIDs: []int64{
-        583231, // octocat
+    UserID:      OctocatUserID,
+    MaxMachines: 5,
+    MaxLifetime: 24 * time.Hour,
+    Boards: []NodeSelector{
+        {Board: BoardSpacemitK3, Provider: ProviderRISE},
     },
 },
 ```
 
-A config with `Public: true` is open to everyone and needs no `UserIDs`. Removing an ID takes the grant back: machines of that config the user already holds keep running until their lease ends.
+- `MaxMachines` is how many machines the user may hold at once, and `MaxLifetime` how long one machine may live. A field left out keeps the value of every user.
+- `Boards` come on top of those of every user. Each is the node selector of the machines, and is offered to the user under its `Board` name.
+- A user has at most one entry.
 
-**Grant a larger quota.** Add the user to `MCPUserConfigs`. A field left out keeps its default:
+Merge and deploy. The grant reaches the user's agent at its next request after the deploy, without signing in again. Removing the entry takes the grant back: machines the user already holds keep running until their lease ends.
 
-```go
-var MCPUserConfigs = map[int64]MCPUserConfig{
-    583231: {MaxMachines: 4, MaxLifetime: 8 * time.Hour}, // octocat
-}
-```
+**Offer a new board.** List its selector in the `Boards` of the users who get it, or of every user, and give it a line in `MCPBoardDescriptions`, which is what `list_configs` says about it. Two selectors of the same `Board` cannot both be listed: agents know a machine type by that name.
 
-The defaults are `MCPDefaultMaxMachines` and `MCPDefaultMaxLifetime` in the same file.
-
-**Static tokens** are not GitHub users: their quota is the `max_machines` and `max_lifetime` of their row, and they may use every config.
+**Static tokens** are not GitHub users: their quota is the `max_machines` and `max_lifetime` of their row, and they may use every board of the table.
 
 **Block a user.** This is the one change made in the database, so that it takes effect at the user's next request, without a deploy. Each stage keeps a row per user who signed in, in the `tokens` table of `mcp-prod` or `mcp-staging` (see [MCP schemas](../architecture/database#mcp-schemas)). Open a database session as in [Inspecting database state](#inspecting-database-state), then disable the row. Every agent of the user is refused, and so is signing in again. Do not delete the row: the next sign-in would create a fresh one.
 
@@ -184,9 +180,10 @@ ORDER BY g.created_at;
 | `OAuth sign-in refused` | The user's row is disabled |
 | `GitHub sign-in failed` | GitHub refused the code or the client secret. If it happens for every user, check the client secret (see [MCP sign-in client secret](secrets#mcp-sign-in-client-secret)) and the callback URL below |
 | no line at all, and GitHub shows "The redirect_uri is not associated with this application" | `<MCP_PUBLIC_URL>/oauth/github/callback` is missing from the **Callback URL** list of [the MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) |
-| no line at all, and the agent reports that the server does not support sign-in | `MCP_GITHUB_CLIENT_ID` is empty for that stage, or `MCP_PUBLIC_URL` is not the URL the user added to the agent |
+| no line at all, and the agent reports that it cannot find how to sign in | `MCP_PUBLIC_URL` is not the URL the user added to the agent |
+| the agent reports `invalid_redirect_uri` when registering | The agent's callback is neither on loopback nor in `MCP_OAUTH_REDIRECT_URIS` ([`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)) |
 
-**A user does not see a config.** `list_configs` only returns the public configs and those whose `UserIDs` hold the user's ID. An `allocate` of any other answers `unknown_config`. Check the ID in the code against the `token_id` of the user's `OAuth consent given` log lines, which is `gh-` followed by their ID, and check that the grant has been deployed to that stage.
+**A user does not see a config.** `list_configs` only returns the boards of every user and those of the user's own entry. An `allocate` of any other answers `unknown_config`. Check the `UserID` of the entry against the `token_id` of the user's `OAuth consent given` log lines, which is `gh-` followed by their ID, and check that the grant has been deployed to that stage.
 
 ## Changing the public URL of the MCP service
 

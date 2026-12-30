@@ -25,15 +25,22 @@ type Config struct {
 	JBPort      int
 	PublicURL   string
 	RunnerImage string
-	// GitHubClientID is empty when sign-in with GitHub is off.
+	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
 	GitHubClientID     string
 	GitHubClientSecret string
 	// OAuthRedirectURIs are the non-loopback callbacks agents may register.
 	OAuthRedirectURIs []string
-	// MachineConfigs is what agents may allocate.
-	MachineConfigs []internal.MCPMachineConfig
-	// UserConfigs are the quotas of the GitHub users above the default.
-	UserConfigs map[int64]internal.MCPUserConfig
+	// UserConfigs is who may allocate what.
+	UserConfigs []internal.MCPUserConfig
+}
+
+// MachineConfigs is every board of UserConfigs, whoever may allocate it.
+func (c Config) MachineConfigs() []internal.MCPMachineConfig {
+	var out []internal.MCPMachineConfig
+	for _, b := range internal.MCPBoards(c.UserConfigs) {
+		out = append(out, internal.MCPMachineConfigFor(b))
+	}
+	return out
 }
 
 // JBAddr is the jumpbox host:port the MCP pods dial.
@@ -57,17 +64,15 @@ func (c Config) DefaultRunnerImage() string {
 func LoadConfig(getenv func(string) string) (Config, error) {
 	env := internal.NewEnv(getenv)
 	cfg := Config{
-		Config:         internal.LoadConfig(env),
-		KeyType:        env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
-		PublicURL:      strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
-		MachineConfigs: internal.MCPMachineConfigs,
-		UserConfigs:    internal.MCPUserConfigs,
+		Config:      internal.LoadConfig(env),
+		KeyType:     env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
+		PublicURL:   strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
+		UserConfigs: internal.MCPUserConfigs,
 	}
 	cfg.LoadKube(env)
-	if cfg.GitHubClientID = env.Optional("MCP_GITHUB_CLIENT_ID", ""); cfg.GitHubClientID != "" {
-		cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
-	}
-	for _, u := range strings.Split(env.Optional("MCP_OAUTH_REDIRECT_URIS", ""), ",") {
+	cfg.GitHubClientID = env.Required("MCP_GITHUB_CLIENT_ID")
+	cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
+	for _, u := range strings.Split(env.Required("MCP_OAUTH_REDIRECT_URIS"), ",") {
 		if u = strings.TrimSpace(u); u != "" {
 			cfg.OAuthRedirectURIs = append(cfg.OAuthRedirectURIs, u)
 		}
@@ -81,7 +86,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if err := validateKeyType(cfg.KeyType); err != nil {
 		return Config{}, fmt.Errorf("MCP_SSH_KEY_TYPE: %w", err)
 	}
-	if cfg.GitHubClientID != "" && !strings.HasPrefix(cfg.PublicURL, "https://") {
+	if !strings.HasPrefix(cfg.PublicURL, "https://") {
 		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
 	}
 	for _, u := range cfg.OAuthRedirectURIs {

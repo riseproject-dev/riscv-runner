@@ -49,7 +49,7 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 	if err != nil {
 		return AllocateOutput{}, err
 	}
-	cfg, ok := a.findConfig(tok, in.Config)
+	cfg, ok := findConfig(tok, in.Config)
 	if !ok {
 		return AllocateOutput{}, errorf(codeUnknownConfig, "unknown config %q, see list_configs", in.Config)
 	}

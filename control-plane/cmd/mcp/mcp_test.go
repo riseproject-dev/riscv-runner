@@ -88,13 +88,18 @@ func newTestEnv(t *testing.T) *testEnv {
 		JBHost:     "jumpbox.example",
 		JBPort:     22,
 		PublicURL:  "https://as.example",
-		MachineConfigs: []internal.MCPMachineConfig{
-			{Name: "scaleway-em-rv1", Description: "EM-RV1", Selector: testSel, Public: true},
-			{Name: "spacemit-k3", Description: "K3", Selector: testK3Sel, UserIDs: []int64{1}},
+		UserConfigs: []internal.MCPUserConfig{
+			{UserID: 1, MaxMachines: 2, Boards: []internal.NodeSelector{testK3Sel}},
+			{MaxMachines: 1, MaxLifetime: 4 * time.Hour, Boards: []internal.NodeSelector{testSel}},
 		},
 	}
 	cfg.RunnerImage = cfg.DefaultRunnerImage()
-	app := NewApp(cfg, db, kube)
+	app := NewApp(cfg, db, kube, fakeLogin{users: map[string]Identity{
+		"alice-code":    {ID: 1, Login: "alice"},
+		"bob-code":      {ID: 2, Login: "bob"},
+		"disabled-code": {ID: 3, Login: "gone"},
+	}})
+	db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-3", Disabled: true}
 	app.ReadyWait = 2 * time.Second
 	app.ReadyPoll = 10 * time.Millisecond
 	app.ProgressEvery = 50 * time.Millisecond
@@ -594,11 +599,14 @@ func TestRenewedLease(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	hostKey := testHostKey(t)
 	env := map[string]string{
-		"POSTGRES_URL":     "postgres://x",
-		"K8S_KUBECONFIG":   "k",
-		"MCP_JB_HOST_KEYS": hostKey + " comment\n\n# old key\n",
-		"MCP_PUBLIC_URL":   "https://as.example/",
-		"PROD":             "true",
+		"MCP_GITHUB_CLIENT_ID":     "Iv23x",
+		"MCP_GITHUB_CLIENT_SECRET": "s3cret",
+		"MCP_OAUTH_REDIRECT_URIS":  "https://a.example/cb, https://b.example/cb",
+		"POSTGRES_URL":             "postgres://x",
+		"K8S_KUBECONFIG":           "k",
+		"MCP_JB_HOST_KEYS":         hostKey + " comment\n\n# old key\n",
+		"MCP_PUBLIC_URL":           "https://as.example/",
+		"PROD":                     "true",
 	}
 	cfg, err := LoadConfig(func(k string) string { return env[k] })
 	if err != nil {
@@ -624,34 +632,27 @@ func TestLoadConfig(t *testing.T) {
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
 
-	if cfg.GitHubClientID != "" || cfg.OAuthRedirectURIs != nil {
-		t.Errorf("sign-in on by default: %+v", cfg)
+	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) != 2 ||
+		cfg.OAuthRedirectURIs[1] != "https://b.example/cb" {
+		t.Errorf("sign-in config = %+v", cfg)
 	}
-	env["MCP_GITHUB_CLIENT_ID"] = "Iv23x"
-	if _, err := LoadConfig(func(k string) string { return env[k] }); err == nil {
-		t.Error("client ID without a client secret accepted")
-	}
-	env["MCP_GITHUB_CLIENT_SECRET"] = "s3cret"
-	env["MCP_OAUTH_REDIRECT_URIS"] = "https://a.example/cb, https://b.example/cb"
-	cfg, err = LoadConfig(func(k string) string { return env[k] })
-	if err != nil || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) != 2 || cfg.OAuthRedirectURIs[1] != "https://b.example/cb" {
-		t.Errorf("sign-in config = %+v, %v", cfg, err)
-	}
-	for k, v := range map[string]string{"MCP_PUBLIC_URL": "http://as.example", "MCP_OAUTH_REDIRECT_URIS": "http://a.example/cb"} {
+	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET", "MCP_OAUTH_REDIRECT_URIS"} {
 		bad := map[string]string{}
 		for kk, vv := range env {
 			bad[kk] = vv
 		}
-		bad[k] = v
+		delete(bad, k)
 		if _, err := LoadConfig(func(k string) string { return bad[k] }); err == nil {
-			t.Errorf("%s=%q accepted with sign-in on", k, v)
+			t.Errorf("config without %s accepted", k)
 		}
 	}
 
 	for k, v := range map[string]string{
-		"MCP_SSH_KEY_TYPE": "dsa",
-		"MCP_JB_HOST_KEYS": "not a key",
-		"MCP_JB_ADDR":      "nohostport",
+		"MCP_SSH_KEY_TYPE":        "dsa",
+		"MCP_JB_HOST_KEYS":        "not a key",
+		"MCP_JB_ADDR":             "nohostport",
+		"MCP_PUBLIC_URL":          "http://as.example",
+		"MCP_OAUTH_REDIRECT_URIS": "http://a.example/cb",
 	} {
 		bad := map[string]string{}
 		for kk, vv := range env {

@@ -117,9 +117,10 @@ custom:
         MCP_JB_ADDR: ${env:MCP_JB_ADDR}
         MCP_PUBLIC_URL: ${env:MCP_PUBLIC_URL}
         MCP_SSH_KEY_TYPE: "rsa-4096"
-        # Empty turns sign-in with GitHub off; the secret is then not read.
-        MCP_GITHUB_CLIENT_ID: ${env:MCP_GITHUB_CLIENT_ID, ''}
+        MCP_GITHUB_CLIENT_ID: ${env:MCP_GITHUB_CLIENT_ID}
         MCP_GITHUB_CLIENT_SECRET_SECRET_ID: ${self:custom.secret-ids.mcp-github-client-secret}
+        # Callbacks of the agents hosted by Claude. Local agents use loopback.
+        MCP_OAUTH_REDIRECT_URIS: "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
       healthCheck:
         type: http
         httpPath: /health
