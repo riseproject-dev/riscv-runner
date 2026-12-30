@@ -74,6 +74,13 @@ var MCPUserConfigs = []MCPUserConfig{
 		},
 	},
 	{
+		// Workflow runs of github.com/riseproject-dev.
+		UserID: RiseprojectDevOrgID,
+		Boards: []NodeSelector{
+			{Board: BoardSpacemitK1, Provider: ProviderISCAS},
+		},
+	},
+	{
 		// Every user.
 		MaxMachines: 1,
 		MaxLifetime: 4 * time.Hour,
