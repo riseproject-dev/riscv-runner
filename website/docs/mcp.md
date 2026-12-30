@@ -49,7 +49,7 @@ Then sign in from the client. In Claude Code, run `/mcp`, select the server and 
 
 A workflow has no browser to sign in with. It proves which repository it runs in with the OIDC token of the run, and receives an access token valid for six hours, the longest a job runs on a GitHub-hosted runner. No secret is stored in the repository.
 
-1. Install the [RISE RISC-V Runners MCP](https://github.com/apps/rise-risc-v-runners-mcp/installations/new) GitHub App on the account that owns the repository, for all repositories or for the selected ones. The App requests no permission.
+1. Install the [RISE RISC-V Runners MCP](https://github.com/apps/rise-risc-v-runners-mcp/installations/new) GitHub App on the account that owns the repository. It covers every repository of that account: GitHub offers no choice of repositories. The App requests no permission.
 2. Give the job the `id-token: write` permission, and exchange the token before starting the agent:
 
 ```yaml

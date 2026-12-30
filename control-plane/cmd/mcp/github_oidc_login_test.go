@@ -137,14 +137,16 @@ type fakeGitHubActions struct {
 	srv       *httptest.Server
 	key       *rsa.PrivateKey
 	installed map[string]string
-	lookups   int
-	keyFetch  int
-	appJWT    string
+	// accounts maps "orgs/acme" or "users/jo" to an installation.
+	accounts map[string]string
+	lookups  int
+	keyFetch int
+	appJWT   string
 }
 
 func newFakeGitHubActions(t *testing.T) (*fakeGitHubActions, *GitHubActions) {
 	t.Helper()
-	f := &fakeGitHubActions{key: testRSAKey(), installed: map[string]string{}}
+	f := &fakeGitHubActions{key: testRSAKey(), installed: map[string]string{}, accounts: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
 		f.keyFetch++
@@ -154,6 +156,15 @@ func newFakeGitHubActions(t *testing.T) (*fakeGitHubActions, *GitHubActions) {
 			"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
 			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
 		}}})
+	})
+	mux.HandleFunc("GET /{kind}/{account}/installation", func(w http.ResponseWriter, r *http.Request) {
+		f.lookups++
+		body, ok := f.accounts[r.PathValue("kind")+"/"+r.PathValue("account")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/installation", func(w http.ResponseWriter, r *http.Request) {
 		f.lookups++
@@ -212,6 +223,32 @@ func TestGitHubActions(t *testing.T) {
 		jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer("Iv23client"), jwt.WithExpirationRequired())
 	if err != nil || !app.Valid {
 		t.Errorf("app token sent to GitHub: %v", err)
+	}
+
+	// An App without repository permissions is only installed on accounts.
+	f.accounts["orgs/bare"] = `{"account":{"id":80},"permissions":{},"suspended_at":null}`
+	f.accounts["users/jo"] = `{"account":{"id":81},"permissions":{},"suspended_at":null}`
+	f.accounts["orgs/paused"] = `{"account":{"id":82},"permissions":{},"suspended_at":"2026-01-01T00:00:00Z"}`
+	f.accounts["orgs/picky"] = `{"account":{"id":83},"permissions":{"metadata":"read"},"suspended_at":null}`
+	f.accounts["orgs/other"] = `{"account":{"id":85},"permissions":{},"suspended_at":null}`
+	of := func(owner, id string) jwt.MapClaims {
+		return claims(func(c jwt.MapClaims) {
+			c["repository"], c["repository_owner"], c["repository_owner_id"] = owner+"/app", owner, id
+		})
+	}
+	for owner, id := range map[string]string{"bare": "80", "jo": "81"} {
+		if run, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", of(owner, id)), audience); err != nil || run.Owner != owner {
+			t.Errorf("App installed on account %s: run = %+v, err = %v", owner, run, err)
+		}
+	}
+	for name, c := range map[string]jwt.MapClaims{
+		"account installation suspended":        of("paused", "82"),
+		"repository not chosen at installation": of("picky", "83"),
+		"account of another id":                 of("other", "84"),
+	} {
+		if _, err := g.IdentifyWorkflow(context.Background(), f.sign(t, "k1", c), audience); !errors.Is(err, errWorkflowRefused) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 
 	for name, edit := range map[string]func(jwt.MapClaims){

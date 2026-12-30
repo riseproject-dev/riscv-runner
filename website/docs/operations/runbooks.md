@@ -186,7 +186,7 @@ ORDER BY g.created_at;
 | Reason | Meaning |
 |---|---|
 | `not a valid GitHub Actions token for audience ...` | The job lacks `id-token: write`, or it requested the token for another audience than `<MCP_PUBLIC_URL>/mcp` |
-| `the GitHub App is not installed on <repository>` | [The MCP sign-in App](https://github.com/apps/rise-risc-v-runners-mcp) is not installed on the account, is suspended, or is installed for other repositories only |
+| `the GitHub App is not installed on <repository>` | [The MCP sign-in App](https://github.com/apps/rise-risc-v-runners-mcp) is not installed on the account that owns the repository, or is suspended |
 | `this account may not use the service` | The row of the account is disabled |
 | `could not reach GitHub` (status 503), with `Workflow identification failed` in the logs | GitHub did not answer, or refused the App's private key (see [MCP sign-in private key](secrets#mcp-sign-in-private-key)) |
 

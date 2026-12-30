@@ -235,7 +235,7 @@ func (g *GitHubActions) fetchKeys(ctx context.Context) (map[string]*rsa.PublicKe
 }
 
 // lookupInstallation asks GitHub, as the App, which account installed it for
-// the repository. An installation limited to other repositories does not count.
+// the repository.
 func (g *GitHubActions) lookupInstallation(ctx context.Context, repository string) (int64, bool, error) {
 	now := g.Now()
 	appJWT, err := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
@@ -248,21 +248,40 @@ func (g *GitHubActions) lookupInstallation(ctx context.Context, repository strin
 		return 0, false, fmt.Errorf("sign app token: %w", err)
 	}
 	owner, name, _ := strings.Cut(repository, "/")
+	owner = url.PathEscape(owner)
+	accountID, installed, found, err := g.getInstallation(ctx, appJWT, "/repos/"+owner+"/"+url.PathEscape(name), false)
+	if err != nil || found {
+		return accountID, installed, err
+	}
+	// An App without repository permissions has no repositories attached,
+	// so its installation is only visible on the account. One with such
+	// permissions keeps the choice of repositories made at installation.
+	for _, account := range []string{"/orgs/" + owner, "/users/" + owner} {
+		accountID, installed, found, err = g.getInstallation(ctx, appJWT, account, true)
+		if err != nil || found {
+			return accountID, installed, err
+		}
+	}
+	return 0, false, nil
+}
+
+func (g *GitHubActions) getInstallation(ctx context.Context, appJWT, of string, wholeAccount bool) (accountID int64, installed, found bool, err error) {
 	var inst struct {
 		Account struct {
 			ID int64 `json:"id"`
 		} `json:"account"`
-		SuspendedAt *string `json:"suspended_at"`
+		Permissions map[string]string `json:"permissions"`
+		SuspendedAt *string           `json:"suspended_at"`
 	}
-	endpoint := g.APIURL + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/installation"
-	status, err := g.getJSON(ctx, endpoint, appJWT, &inst)
+	status, err := g.getJSON(ctx, g.APIURL+of+"/installation", appJWT, &inst)
 	switch {
 	case status == http.StatusNotFound:
-		return 0, false, nil
+		return 0, false, false, nil
 	case err != nil || status != http.StatusOK:
-		return 0, false, fmt.Errorf("installation lookup for %s: status %d: %v", repository, status, err)
+		return 0, false, false, fmt.Errorf("installation lookup for %s: status %d: %v", of, status, err)
 	}
-	return inst.Account.ID, inst.SuspendedAt == nil, nil
+	installed = inst.SuspendedAt == nil && (!wholeAccount || len(inst.Permissions) == 0)
+	return inst.Account.ID, installed, true, nil
 }
 
 func (g *GitHubActions) getJSON(ctx context.Context, endpoint, bearer string, out any) (int, error) {
