@@ -158,7 +158,8 @@ const serverInstructions = `Allocates short-lived RISC-V machines reachable over
 Call list_configs, then allocate with a config name. Follow the "instructions" field of the
 returned connection: it is shown only once. A machine is reclaimed when its lease_deadline
 passes: any status/keepalive call or SSH traffic renews it, up to hard_deadline. Call release
-when done.`
+when done. On machines running kernel 5.10.113 (uname -r), use /opt/linux-tools/5.10.113/perf
+instead of the perf on PATH.`
 
 func (a *App) newMCPServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "rise-riscv-runner", Version: "1"},

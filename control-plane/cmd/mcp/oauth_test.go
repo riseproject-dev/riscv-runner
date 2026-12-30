@@ -402,7 +402,7 @@ func TestUserConfigs_Shipped(t *testing.T) {
 	}
 	org := internal.MCPUserConfigFor(internal.MCPUserConfigs, internal.RiseprojectDevOrgID)
 	k1 := internal.NodeSelector{Board: internal.BoardSpacemitK1, Provider: internal.ProviderISCAS}
-	if !slices.Contains(org.Boards, k1) || org.MaxMachines != 1 {
+	if !slices.Contains(org.Boards, k1) || org.MaxMachines != 8 {
 		t.Errorf("entry of riseproject-dev = %+v", org)
 	}
 	names := map[string]bool{}

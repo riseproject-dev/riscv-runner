@@ -70,12 +70,13 @@ var MCPUserConfigs = []MCPUserConfig{
 			{Board: BoardSpacemitK3, Provider: ProviderRISE},
 			{Board: BoardSpacemitK3, Provider: ProviderISCAS},
 			{Board: BoardSpacemitK1, Provider: ProviderISCAS},
-			{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
 		},
 	},
 	{
 		// Workflow runs of github.com/riseproject-dev.
-		UserID: RiseprojectDevOrgID,
+		UserID:      RiseprojectDevOrgID,
+		MaxMachines: 8,
+		MaxLifetime: 6 * time.Hour,
 		Boards: []NodeSelector{
 			{Board: BoardSpacemitK1, Provider: ProviderISCAS},
 		},
