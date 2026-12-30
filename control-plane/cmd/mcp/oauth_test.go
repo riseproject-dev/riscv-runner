@@ -400,6 +400,11 @@ func TestUserConfigs_Shipped(t *testing.T) {
 	if def := internal.MCPUserConfigFor(internal.MCPUserConfigs, 0); def.MaxMachines < 1 || def.MaxLifetime <= 0 || len(def.Boards) == 0 {
 		t.Errorf("entry of every user = %+v", def)
 	}
+	org := internal.MCPUserConfigFor(internal.MCPUserConfigs, internal.RiseprojectDevOrgID)
+	k1 := internal.NodeSelector{Board: internal.BoardSpacemitK1, Provider: internal.ProviderISCAS}
+	if !slices.Contains(org.Boards, k1) || org.MaxMachines != 1 {
+		t.Errorf("entry of riseproject-dev = %+v", org)
+	}
 	names := map[string]bool{}
 	for _, b := range internal.MCPBoards(internal.MCPUserConfigs) {
 		c := internal.MCPMachineConfigFor(b)
