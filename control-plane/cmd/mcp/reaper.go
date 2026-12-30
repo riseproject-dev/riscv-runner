@@ -107,7 +107,13 @@ func (a *App) reapOnceSafe(ctx context.Context) {
 		}
 	}()
 	if err := a.reapOnce(ctx); err != nil {
-		slog.Error("Reaper error", "err", err)
+		a.reaperFailures++
+		slog.Error("Reaper error", "err", err, "consecutive", a.reaperFailures)
+		return
+	}
+	if a.reaperFailures > 0 {
+		slog.Info("Reaper recovered", "after_failures", a.reaperFailures)
+		a.reaperFailures = 0
 	}
 }
 
@@ -115,6 +121,7 @@ func (a *App) reapOnceSafe(ctx context.Context) {
 // active row. Pod deletions run after the transaction commits so row locks
 // are not held across Kubernetes calls.
 func (a *App) reapOnce(ctx context.Context) error {
+	start := time.Now()
 	pods, err := a.machinePods(ctx)
 	if err != nil {
 		return err
@@ -125,6 +132,7 @@ func (a *App) reapOnce(ctx context.Context) error {
 	}
 
 	toDelete := map[string]bool{}
+	ended := 0
 	err = a.DB.WithClaimedMachines(ctx, func(ctx context.Context, machines []internal.MCPMachine) error {
 		now := a.Now()
 		for _, m := range machines {
@@ -133,6 +141,8 @@ func (a *App) reapOnce(ctx context.Context) error {
 				if err := a.DB.SetMachineNode(ctx, m.PodName, pod.NodeName); err != nil {
 					return err
 				}
+				slog.Info("Machine scheduled", "machine", m, "node", pod.NodeName,
+					"after", now.Sub(m.CreatedAt).Round(time.Second))
 			}
 			act := decide(m, pod, now)
 			if act.Status == "" {
@@ -145,7 +155,10 @@ func (a *App) reapOnce(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			slog.Info("Reaper ended machine", "machine", m, "new_status", act.Status, "reason", act.Reason)
+			ended++
+			slog.Info("Reaper ended machine", "machine", m, "new_status", act.Status, "reason", act.Reason,
+				podAttr(pod), "age", now.Sub(m.CreatedAt).Round(time.Second),
+				"lease_deadline", formatTime(m.LeaseDeadline), "hard_deadline", formatTime(m.HardDeadline))
 			if act.DeletePod {
 				toDelete[m.PodName] = true
 			}
@@ -163,8 +176,9 @@ func (a *App) reapOnce(ctx context.Context) error {
 		return err
 	}
 	for _, p := range pods {
-		if !active[p.Name] {
+		if !active[p.Name] && !toDelete[p.Name] {
 			toDelete[p.Name] = true
+			slog.Info("Reaper deleting pod with no active machine", "pod_name", p.Name, podAttr(&p))
 		}
 	}
 	for name := range toDelete {
@@ -172,5 +186,8 @@ func (a *App) reapOnce(ctx context.Context) error {
 			slog.Warn("Reaper delete pod failed", "pod_name", name, "err", err)
 		}
 	}
+	slog.Debug("Reaper pass", "machines", len(active), "pods", len(pods), "ended", ended,
+		"deleted", len(toDelete), "elapsed_ms", elapsedMS(start))
+	a.logFleetStatus(ctx, len(active), len(pods))
 	return nil
 }

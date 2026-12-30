@@ -31,6 +31,11 @@ type App struct {
 	ProgressEvery time.Duration
 
 	capacityMu sync.Mutex
+
+	counters counters
+	// Reaper goroutine only.
+	lastFleetStatus time.Time
+	reaperFailures  int
 }
 
 func NewApp(cfg Config, db internal.MCPDB, kube internal.KubeClient) *App {
@@ -76,12 +81,14 @@ func main() {
 		Handler:           app.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 	}
 
 	go func() {
 		sigs := make(chan os.Signal, 1)
 		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-		<-sigs
+		sig := <-sigs
+		slog.Info("Shutting down", "signal", sig.String())
 		cancel()
 		shutdownCtx, sCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer sCancel()
@@ -90,10 +97,17 @@ func main() {
 
 	go app.runReaper(ctx)
 
-	slog.Info("Starting server", "addr", srv.Addr, "key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(),
-		"image", cfg.RunnerImage, "schema", internal.MCPSchema(cfg.PostgresSchema))
+	configs := make([]string, 0, len(cfg.MachineConfigs))
+	for _, c := range cfg.MachineConfigs {
+		configs = append(configs, c.Name)
+	}
+	slog.Info("Starting server", "addr", srv.Addr, "stage", cfg.Stage(), "public_url", cfg.PublicURL,
+		"key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(), "jb_host_keys", len(cfg.JBHostKeys),
+		"image", cfg.RunnerImage, "schema", internal.MCPSchema(cfg.PostgresSchema),
+		"namespace", k.Namespace, "configs", configs, "log_level", cfg.LogLevel)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		slog.Error("server error", "err", err)
 		os.Exit(1)
 	}
+	slog.Info("Server stopped")
 }

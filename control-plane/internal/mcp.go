@@ -114,12 +114,16 @@ type MCPMachine struct {
 }
 
 func (m MCPMachine) LogValue() slog.Value {
-	return slog.GroupValue(
+	attrs := []slog.Attr{
 		slog.String("pod_name", m.PodName),
 		slog.String("token_id", m.TokenID),
 		slog.String("config", m.Config),
 		slog.String("status", string(m.Status)),
-	)
+	}
+	if m.K8sNode != nil {
+		attrs = append(attrs, slog.String("node", *m.K8sNode))
+	}
+	return slog.GroupValue(attrs...)
 }
 
 // MCPKeyRole is the role a fingerprint plays on the jumpbox.

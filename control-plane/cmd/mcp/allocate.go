@@ -64,15 +64,18 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 		return AllocateOutput{}, err
 	}
 
+	start := time.Now()
 	keys, err := a.generateMachineKeys()
 	if err != nil {
 		return AllocateOutput{}, err
 	}
+	keygenMS := elapsedMS(start)
 	m, err := a.reserveMachine(ctx, tok, cfg, keys)
 	if err != nil {
 		return AllocateOutput{}, err
 	}
-	slog.Info("Machine reserved", "machine", m)
+	slog.Info("Machine reserved", "machine", m, "in_use", active+1, "max_machines", tok.MaxMachines,
+		"keygen_ms", keygenMS, "lease_deadline", formatTime(m.LeaseDeadline), "hard_deadline", formatTime(m.HardDeadline))
 
 	if err := a.createPod(ctx, cfg, m, keys); err != nil {
 		return AllocateOutput{}, err
@@ -81,6 +84,11 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 	m, err = a.waitReady(ctx, req, m)
 	if err != nil {
 		return AllocateOutput{}, err
+	}
+	if m.Status == internal.MCPMachineReady {
+		slog.Info("Machine allocated", "machine", m, "elapsed_ms", elapsedMS(start))
+	} else {
+		slog.Warn("Machine still provisioning, returned to the agent to poll", "machine", m, "waited", a.ReadyWait)
 	}
 	conn := buildConnection(a.Config, m.PodName, keys.agent, keys.host.Authorized)
 	return AllocateOutput{Machine: toMachine(m), Connection: &conn}, nil
@@ -91,7 +99,10 @@ func (a *App) checkCapacity(ctx context.Context, cfg internal.MCPMachineConfig) 
 	if err != nil {
 		return err
 	}
+	slog.Debug("Capacity", "config", cfg.Name, "available", capacity.Available, "active", capacity.Active, "total", capacity.Total)
 	if capacity.Available <= 0 {
+		slog.Warn("No capacity", "config", cfg.Name, "k8s_selector", cfg.Selector,
+			"active", capacity.Active, "total", capacity.Total)
 		return errorf(codeNoCapacity, "no free %s machine, retry later", cfg.Name)
 	}
 	return nil
@@ -160,10 +171,11 @@ func (a *App) createPod(ctx context.Context, cfg internal.MCPMachineConfig, m in
 		},
 	})
 	if err != nil {
+		slog.Error("Create pod failed", "machine", m, "k8s_selector", cfg.Selector, "err", err)
 		a.abandon(ctx, m, internal.MCPMachineFailed, internal.MCPFinishPodFailed)
 		return fmt.Errorf("create pod %s: %w", m.PodName, err)
 	}
-	slog.Info("Machine pod created", "machine", m, "k8s_selector", cfg.Selector)
+	slog.Info("Machine pod created", "machine", m, "k8s_selector", cfg.Selector, "image", a.Config.RunnerImage)
 	return nil
 }
 
@@ -190,6 +202,8 @@ func (a *App) waitReady(ctx context.Context, req *mcp.CallToolRequest, m interna
 		case <-ctx.Done():
 			// The connection bundle can no longer be delivered, so nobody
 			// can ever use this machine.
+			slog.Warn("Allocate cancelled while the machine was booting, releasing it", "machine", m,
+				"waited", time.Since(start).Round(time.Second))
 			a.abandon(ctx, m, internal.MCPMachineFinished, internal.MCPFinishReleased)
 			return internal.MCPMachine{}, ctx.Err()
 		case <-deadline.C:
@@ -216,6 +230,8 @@ func (a *App) waitReady(ctx context.Context, req *mcp.CallToolRequest, m interna
 			if m.FinishReason != nil {
 				reason = string(*m.FinishReason)
 			}
+			slog.Warn("Machine ended while provisioning", "machine", m, "reason", reason,
+				"waited", time.Since(start).Round(time.Second))
 			return internal.MCPMachine{}, errorf(codeInternal, "machine %s ended while provisioning (%s), retry allocate", m.PodName, reason)
 		}
 		if time.Since(lastProgress) >= a.ProgressEvery {

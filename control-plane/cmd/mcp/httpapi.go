@@ -35,7 +35,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /jb/v1/lookup", a.handleLookup)
 	mux.HandleFunc("POST /runner/v1/ready", a.handleRunner(false))
 	mux.HandleFunc("POST /runner/v1/pulse", a.handleRunner(true))
-	return mux
+	return withAccessLog(mux)
 }
 
 func bearerToken(r *http.Request) string {
@@ -78,21 +78,26 @@ func lookupSigningInput(stage, timestamp string, body []byte) []byte {
 
 // signedByJumpbox reports whether a jumpbox host key signed this stage, a
 // recent timestamp and the body. The jumpbox signs with every host key it
-// holds; one trusted signature is enough.
-func (a *App) signedByJumpbox(r *http.Request, body []byte) bool {
+// holds; one trusted signature is enough. The reason is for the log only.
+func (a *App) signedByJumpbox(r *http.Request, body []byte) (ok bool, reason string) {
 	timestamp := r.Header.Get("X-Jumpbox-Timestamp")
 	unix, err := strconv.ParseInt(timestamp, 10, 64)
-	if err != nil || a.Now().Sub(time.Unix(unix, 0)).Abs() > maxLookupClockSkew {
-		return false
+	if err != nil {
+		return false, "missing or malformed timestamp"
+	}
+	if skew := a.Now().Sub(time.Unix(unix, 0)); skew.Abs() > maxLookupClockSkew {
+		return false, fmt.Sprintf("timestamp off by %s", skew.Round(time.Second))
 	}
 	sigs := r.Header.Values("X-Jumpbox-Signature")
+	if len(sigs) == 0 {
+		return false, "no signature"
+	}
 	if len(sigs) > maxLookupSignatures {
-		return false
+		return false, "too many signatures"
 	}
 	msg := lookupSigningInput(a.Config.Stage(), timestamp, body)
 	// Every signature is checked against every key, with no early exit, so
 	// timing does not reveal which one matched.
-	ok := false
 	for _, encoded := range sigs {
 		raw, err := base64.StdEncoding.DecodeString(encoded)
 		var sig ssh.Signature
@@ -107,7 +112,10 @@ func (a *App) signedByJumpbox(r *http.Request, body []byte) bool {
 			}
 		}
 	}
-	return ok
+	if !ok {
+		return false, "no signature from a key in MCP_JB_HOST_KEYS for this stage"
+	}
+	return true, ""
 }
 
 // handleLookup serves the jumpbox key lookup. The jumpbox fails closed on any non-200, so errors
@@ -118,7 +126,11 @@ func (a *App) handleLookup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
-	if !a.signedByJumpbox(r, body) {
+	a.counters.lookups.Add(1)
+	if ok, reason := a.signedByJumpbox(r, body); !ok {
+		a.counters.lookupsDenied.Add(1)
+		slog.Warn("Key lookup rejected", "reason", reason, "signatures", len(r.Header.Values("X-Jumpbox-Signature")),
+			"remote", remoteAddr(r))
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -137,6 +149,7 @@ func (a *App) handleLookup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	slog.Debug("Key lookup", "fingerprints", len(req.Fingerprints), "found", len(keys))
 	writeJSON(w, http.StatusOK, lookupResponse{Keys: keys})
 }
 
@@ -168,6 +181,8 @@ func (a *App) handleRunner(pulse bool) http.HandlerFunc {
 			return
 		}
 		if !ok {
+			slog.Warn("Unknown pod token on runner API", "path", r.URL.Path, "token_fp", tokenFingerprint(tok),
+				"remote", remoteAddr(r))
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -181,26 +196,36 @@ func (a *App) handleRunner(pulse bool) http.HandlerFunc {
 			return
 		}
 		if !m.Status.Active() {
+			slog.Info("Runner API call from ended machine", "machine", m, "path", r.URL.Path)
 			http.Error(w, "machine ended", http.StatusGone)
 			return
 		}
 		now := a.Now()
+		prev := m
 		if pulse {
+			a.counters.pulses.Add(1)
 			m, err = a.DB.RenewLease(r.Context(), m.PodName, now.Add(leaseExtension), true, now)
-			slog.Debug("Machine pulse", "machine", m, "bytes_in", req.BytesIn, "bytes_out", req.BytesOut)
+			if err == nil {
+				slog.Debug("Machine pulse", "machine", m, "bytes_in", req.BytesIn, "bytes_out", req.BytesOut,
+					"lease_deadline", formatTime(m.LeaseDeadline))
+			}
 		} else {
-			wasReady := m.Status == internal.MCPMachineReady
 			m, err = a.DB.MarkReady(r.Context(), m.PodName, now)
-			if err == nil && !wasReady {
-				slog.Info("Machine ready", "machine", m)
+			switch {
+			case err != nil:
+			case prev.Status != internal.MCPMachineReady:
+				slog.Info("Machine ready", "machine", m, "boot", now.Sub(m.CreatedAt).Round(time.Second))
+			default:
+				slog.Info("Machine tunnel re-registered", "machine", m)
 			}
 		}
 		if errors.Is(err, internal.ErrMCPMachineNotActive) {
+			slog.Info("Runner API call from ended machine", "machine", prev, "path", r.URL.Path)
 			http.Error(w, "machine ended", http.StatusGone)
 			return
 		}
 		if err != nil {
-			slog.Error("Runner API update failed", "machine", m, "pulse", pulse, "err", err)
+			slog.Error("Runner API update failed", "machine", prev, "pulse", pulse, "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
