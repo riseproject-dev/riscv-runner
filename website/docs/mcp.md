@@ -5,90 +5,86 @@ nav_order: 5
 
 # MCP Setup
 
-The MCP allocation service (`mcp`) is a remote [Model Context Protocol](https://modelcontextprotocol.io/) server that hands short-lived RISC-V machines to AI agents. An agent allocates a machine through MCP tools, then reaches it over SSH through the jumpbox.
+The service exposes a remote [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server that gives AI agents short-lived RISC-V machines. An agent allocates a machine through MCP tools, then works on it over SSH.
 
-Access is not self-service: agent tokens are issued by the operators of the service.
+Each machine is a fresh container on physical RISC-V hardware, with the same Ubuntu image and tools as the CI runners, Docker included.
 
-## Connect an agent
+## Requirements
 
-The service speaks streamable HTTP at `<MCP_PUBLIC_URL>/mcp` and authenticates each request with a bearer token.
+- **An access token.** Access is not self-service. Request a token from the [RISE project team](https://github.com/riseproject-dev/riscv-runner/issues).
+- **An MCP client** that supports remote servers over HTTP, such as Claude Code.
+- **An OpenSSH client** on the computer the agent runs on.
 
-### Prerequisites
+## Add the server
 
-| Item | Where it comes from |
-|---|---|
-| Service URL | The `MCP_PUBLIC_URL` variable of the `staging` or `prod` GitHub environment |
-| Agent token | Scaleway Secret Manager: `rise-riscv-runner-mcp-staging-agent-token` or `rise-riscv-runner-mcp-prod-agent-token` (see [Secrets](operations/secrets#inventory)) |
-| OpenSSH client | Installed on the machine the agent runs on |
+The server URL is:
 
-Operators can read both values from the command line:
-
-```sh
-gh variable get MCP_PUBLIC_URL --env staging --repo riseproject-dev/riscv-runner
 ```
-
-```sh
-scw secret version access 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=latest_enabled raw=true region=fr-par
+https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp
 ```
-
-### Register the server
 
 With Claude Code:
 
 ```sh
-claude mcp add --transport http rise-riscv-runner "<MCP_PUBLIC_URL>/mcp" \
-  --header "Authorization: Bearer <agent token>"
+claude mcp add --transport http rise-riscv-runner \
+  https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp \
+  --header "Authorization: Bearer <token>"
 ```
 
-Any other MCP client works with the equivalent configuration: transport `http` (streamable HTTP), URL `<MCP_PUBLIC_URL>/mcp`, and an `Authorization: Bearer <agent token>` header. For clients configured through a JSON file:
+For clients configured through a JSON file:
 
 ```json
 {
   "mcpServers": {
     "rise-riscv-runner": {
       "type": "http",
-      "url": "<MCP_PUBLIC_URL>/mcp",
+      "url": "https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp",
       "headers": {
-        "Authorization": "Bearer <agent token>"
+        "Authorization": "Bearer <token>"
       }
     }
   }
 }
 ```
 
-The token grants machine allocation. Keep it out of files that are committed to a repository.
+Anyone who holds the token can allocate machines. Keep it out of files that are committed to a repository.
 
-### Tools
+## Tools
 
 | Tool | Purpose |
 |---|---|
-| `list_configs` | Lists the machine configs that can be allocated, with free and total counts |
-| `allocate` | Allocates a machine of a given config. Waits up to about 90 seconds for it to boot |
-| `status` | Shows a machine and renews its lease by 15 minutes if it is active |
-| `keepalive` | Renews the lease to now plus 15 to 60 minutes. Never shortens it |
-| `release` | Releases a machine. Its SSH key stops working and its pod is deleted |
-| `list_machines` | Lists the caller's active machines |
+| `list_configs` | Lists the machine types that can be allocated, with free and total counts |
+| `allocate` | Allocates a machine of a given type. Waits up to about 90 seconds for it to boot |
+| `status` | Shows a machine and renews its lease by 15 minutes |
+| `keepalive` | Renews the lease to between 15 and 60 minutes from now. Never shortens it |
+| `release` | Releases a machine. Its SSH key stops working and the machine is deleted |
+| `list_machines` | Lists the machines currently allocated with this token |
 
-The configs currently offered are `scaleway-em-rv1` (Scaleway Elastic Metal RV1, T-Head TH1520, 4 cores, RV64GC) and `spacemit-k3` (SpacemiT K3, RVA23). `list_configs` is the authoritative list.
+The only machine type currently offered is `scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC).
 
-### Connect to a machine
+## Use a machine
 
-`allocate` returns a `connection` object. It is returned once and cannot be fetched again, because the service does not store private keys. Its `instructions` field describes three steps:
+Ask the agent for a RISC-V machine. It calls `list_configs`, then `allocate`, and sets up SSH from the result.
+
+`allocate` returns the machine and a `connection` object: an SSH private key, `known_hosts` entries and an `ssh_config` block. The connection is returned only once, so the agent has to save it right away. Its `instructions` field lists the steps:
 
 1. Write `private_key` to `~/.ssh/<machine_id>` with mode `0600`.
-2. Append `known_hosts` to `~/.ssh/rise-riscv-runner_known_hosts`. It pins the jumpbox host key and the machine's own host key.
+2. Append `known_hosts` to `~/.ssh/rise-riscv-runner_known_hosts`.
 3. Append `ssh_config` to `~/.ssh/config`.
 
-Then:
+The machine is then reachable from the same computer, by the agent or by hand:
 
 ```sh
 ssh <machine_id>
 ```
 
-The login user is `runner`. The connection goes through the jumpbox with a `ProxyCommand`, so no direct route to the machine is needed. If `allocate` returns while the machine is still `provisioning`, poll `status` until it is `ready`.
+The login user is `runner`. If `allocate` returns while the machine is still `provisioning`, the agent polls `status` until it is `ready`.
 
-### Leases
+## Leases and limits
 
-A machine is reclaimed when its `lease_deadline` passes. A `status` or `keepalive` call renews the lease, and so does SSH traffic. No renewal goes past `hard_deadline`, which is the allocation time plus the `max_lifetime` of the token. Each token also caps the number of concurrent machines (`max_machines`).
+- **Lease.** A machine is reclaimed when its `lease_deadline` passes. A `status` or `keepalive` call renews the lease, and so does SSH traffic. A machine with no renewal is reclaimed after 15 minutes.
+- **Maximum lifetime.** No renewal goes past the machine's `hard_deadline`. The maximum lifetime is set per token.
+- **Concurrent machines.** Each token has a limit on the number of machines allocated at the same time.
+- **Nothing persists.** A released or reclaimed machine is deleted with everything on it. Copy results off the machine before that.
 
-Call `release` when the work is done, so the node returns to the pool.
+Call `release` when the work is done, so the hardware returns to the pool.
