@@ -66,7 +66,7 @@ func TestWorkflowToken(t *testing.T) {
 
 	status, tok := e.token(t, workflowForm("acme-run"))
 	if status != http.StatusOK || !strings.HasPrefix(tok.AccessToken, agentTokenPrefix) || tok.RefreshToken != "" ||
-		tok.ExpiresIn != int(accessTokenTTL.Seconds()) {
+		tok.ExpiresIn != int(workflowTokenTTL.Seconds()) {
 		t.Fatalf("workflow token: status %d, %+v", status, tok)
 	}
 	if s := e.mcpStatus(t, tok.AccessToken).StatusCode; s == http.StatusUnauthorized {

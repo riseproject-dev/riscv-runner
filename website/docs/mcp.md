@@ -47,7 +47,7 @@ Then sign in from the client. In Claude Code, run `/mcp`, select the server and 
 
 ## From a GitHub Actions workflow
 
-A workflow has no browser to sign in with. It proves which repository it runs in with the OIDC token of the run, and receives an access token valid for one hour. No secret is stored in the repository.
+A workflow has no browser to sign in with. It proves which repository it runs in with the OIDC token of the run, and receives an access token valid for six hours, the longest a job runs on a GitHub-hosted runner. No secret is stored in the repository.
 
 1. Install the [RISE RISC-V Runners MCP](https://github.com/apps/rise-risc-v-runners-mcp/installations/new) GitHub App on the account that owns the repository, for all repositories or for the selected ones. The App requests no permission.
 2. Give the job the `id-token: write` permission, and exchange the token before starting the agent:
@@ -77,7 +77,7 @@ jobs:
             --header "Authorization: Bearer $RISE_RISCV_RUNNER_TOKEN"
 ```
 
-The machines of a workflow count against the account that owns the repository, a user or an organization, with the limits below. A job that runs for more than one hour repeats the first step.
+The machines of a workflow count against the account that owns the repository, a user or an organization, with the limits below. A job on a self-hosted runner that lasts longer repeats the first step.
 
 A pull request from a fork runs without the `id-token: write` permission, so it cannot get a token.
 

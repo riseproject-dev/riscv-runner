@@ -31,6 +31,10 @@ const (
 	// client of their own.
 	workflowClientID = "github-actions"
 
+	// A workflow cannot refresh its token, so it lasts as long as a job on a
+	// GitHub-hosted runner can.
+	workflowTokenTTL = 6 * time.Hour
+
 	actionsIssuer  = "https://token.actions.githubusercontent.com"
 	actionsJWKSURL = actionsIssuer + "/.well-known/jwks"
 	// An unknown key ID triggers a new download of the keys, so anyone can
@@ -282,9 +286,9 @@ func (a *App) handleWorkflowToken(w http.ResponseWriter, r *http.Request, form u
 		TokenID:          tok.ID,
 		ClientID:         client.ID,
 		AccessHash:       accessHash,
-		AccessExpiresAt:  now.Add(accessTokenTTL),
+		AccessExpiresAt:  now.Add(workflowTokenTTL),
 		RefreshHash:      unusedHash,
-		RefreshExpiresAt: now.Add(accessTokenTTL),
+		RefreshExpiresAt: now.Add(workflowTokenTTL),
 	}
 	err = a.DB.InsertOAuthClient(ctx, client)
 	if err == nil {
@@ -301,6 +305,6 @@ func (a *App) handleWorkflowToken(w http.ResponseWriter, r *http.Request, form u
 	writeJSON(w, http.StatusOK, map[string]any{
 		"access_token": access,
 		"token_type":   "Bearer",
-		"expires_in":   int(accessTokenTTL.Seconds()),
+		"expires_in":   int(workflowTokenTTL.Seconds()),
 	})
 }
