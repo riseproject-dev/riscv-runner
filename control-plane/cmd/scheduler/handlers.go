@@ -118,7 +118,7 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 			lines = append(lines, fmt.Sprintf("  Workers (%d):", len(g.Workers)))
 			sort.Slice(g.Workers, func(i, j int) bool { return g.Workers[i].CreatedAt.Before(g.Workers[j].CreatedAt) })
 			for _, wkr := range g.Workers {
-				rendered := a.renderWorker(r, wkr)
+				rendered := a.renderWorker(r, wkr, true)
 				lines = append(lines, "    - "+strings.Join(rendered, "\n      "))
 			}
 		} else {
@@ -180,7 +180,7 @@ func (a *App) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	}
 	var lines []string
 	for _, wkr := range workers {
-		lines = append(lines, a.renderWorker(r, wkr)...)
+		lines = append(lines, a.renderWorker(r, wkr, false)...)
 	}
 	if len(lines) == 0 {
 		lines = []string{"No workers found."}

@@ -123,7 +123,7 @@ func renderJob(j internal.Job) string {
 // renderWorker formats one worker row as lines (caller joins with newline
 // + indent). Failure_info has two on-disk shapes (v1 message-only, v2
 // structured) and we still surface both for old rows.
-func (a *App) renderWorker(r *http.Request, w internal.Worker) []string {
+func (a *App) renderWorker(r *http.Request, w internal.Worker, skipK8sLogs bool) []string {
 	status := formatStatus(w.Status)
 	labels := formatLabels(w.JobLabels)
 	node := "(unknown node)"
@@ -133,10 +133,12 @@ func (a *App) renderWorker(r *http.Request, w internal.Worker) []string {
 	lines := []string{fmt.Sprintf("%s  %s  %s  %s  (node: %s)",
 		status, formatTimestamp(w.CreatedAt), labels, html.EscapeString(w.PodName), node)}
 
-	if w.Status == "failed" && len(w.FailureInfo) > 0 {
-		lines = append(lines, renderFailureInfo(w.FailureInfo)...)
-	} else {
-		lines = append(lines, a.renderLiveEvents(r.Context(), w.PodName)...)
+	if !skipK8sLogs {
+		if w.Status == "failed" && len(w.FailureInfo) > 0 {
+			lines = append(lines, renderFailureInfo(w.FailureInfo)...)
+		} else {
+			lines = append(lines, a.renderLiveEvents(r.Context(), w.PodName)...)
+		}
 	}
 	return lines
 }

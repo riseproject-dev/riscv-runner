@@ -25,7 +25,7 @@ func TestRenderWorker_RendersV1AndV2FailureInfo(t *testing.T) {
 		Status:      "failed",
 		FailureInfo: v1,
 	}
-	rendered := app.renderWorker(httptest.NewRequest("GET", "/", nil), w)
+	rendered := app.renderWorker(httptest.NewRequest("GET", "/", nil), w, false)
 	joined := strings.Join(rendered, "\n")
 	if strings.Contains(joined, "Reason:") {
 		t.Errorf("v1 should not render a Reason: line:\n%s", joined)
@@ -42,7 +42,7 @@ func TestRenderWorker_RendersV1AndV2FailureInfo(t *testing.T) {
 		"events": [{"type":"Warning","reason":"Failed","message":"oops","last_seen":"2025-01-01"}]
 	}`)
 	w2 := internal.Worker{PodName: "p2", Status: "failed", FailureInfo: v2}
-	rendered2 := app.renderWorker(httptest.NewRequest("GET", "/", nil), w2)
+	rendered2 := app.renderWorker(httptest.NewRequest("GET", "/", nil), w2, false)
 	joined2 := strings.Join(rendered2, "\n")
 	wants := []string{"Reason: pod_failed", "Pod: OOMKilled", "Container runner: exit=137", "boom", "Failed: oops"}
 	for _, want := range wants {
