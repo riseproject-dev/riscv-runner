@@ -79,6 +79,23 @@ jobs:
 
 The machines of a workflow count against the account that owns the repository, a user or an organization, with the limits below. A job on a self-hosted runner that lasts longer repeats the first step.
 
+### GitHub Agentic Workflows
+
+The MCP gateway of [GitHub Agentic Workflows](https://github.github.com/gh-aw/) requests the OIDC token itself and sends it with each call, so the workflow needs no step and handles no token:
+
+```yaml
+permissions:
+  id-token: write
+mcp-servers:
+  rise-riscv-runner:
+    url: "https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp"
+    auth:
+      type: github-oidc
+      audience: "https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp"
+```
+
+The audience is the server URL, `/mcp` included.
+
 A pull request from a fork runs without the `id-token: write` permission, so it cannot get a token.
 
 ## Tools

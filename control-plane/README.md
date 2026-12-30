@@ -122,6 +122,8 @@ An agent authenticates to `/mcp` with an access token that resolves to a row of 
 
 A GitHub Actions workflow cannot sign in with a browser. It exchanges the OIDC token of its run at `/oauth/token` (grant type `urn:ietf:params:oauth:grant-type:jwt-bearer`, [`cmd/mcp/github_oidc_login.go`](cmd/mcp/github_oidc_login.go)) for an access token of six hours, without refresh token. `mcp` checks the token against GitHub's public keys, requires `MCP_PUBLIC_URL/mcp` as its audience, and asks GitHub whether the sign-in App is installed for the repository of the run. The principal is the account that owns the repository: its row, quota and grants are those of that user or organization.
 
+A client that attaches the OIDC token itself, such as the MCP gateway of GitHub Agentic Workflows, sends it as the bearer of `/mcp` without exchanging it. `mcp` then runs the same checks at each call, and remembers for five minutes that the App is installed for a repository.
+
 Authorization codes are only sent to loopback URLs or to those listed in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). A registration naming any other callback is refused whole, so the list holds every callback an agent registers, not only the one it uses:
 
 | Agent | Callbacks | Source |

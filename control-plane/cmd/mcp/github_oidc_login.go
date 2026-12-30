@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
@@ -40,6 +41,10 @@ const (
 	// An unknown key ID triggers a new download of the keys, so anyone can
 	// cause one: at most this often.
 	jwksMinRefresh = time.Minute
+	// A run that presents its OIDC token on each call would otherwise cost
+	// one request to GitHub per call. Uninstalling the App takes this long
+	// to cut such a run off.
+	installationTTL = 5 * time.Minute
 )
 
 // errWorkflowRefused is a run that may not have a token. Its message goes to
@@ -53,6 +58,8 @@ type WorkflowRun struct {
 	Owner      string
 	OwnerID    int64
 	RunID      string
+	// Expires is when the assertion stops being valid.
+	Expires time.Time
 }
 
 // WorkflowProvider identifies the workflow run behind an assertion, and
@@ -79,6 +86,14 @@ type GitHubActions struct {
 	mu        sync.Mutex
 	keys      map[string]*rsa.PublicKey
 	fetchedAt time.Time
+	// installed is the account that installed the App for a repository, and
+	// when GitHub said so. A repository without the App is asked about again.
+	installed map[string]installedApp
+}
+
+type installedApp struct {
+	accountID int64
+	at        time.Time
 }
 
 func NewGitHubActions(clientID string, key *rsa.PrivateKey) *GitHubActions {
@@ -125,6 +140,9 @@ func (g *GitHubActions) IdentifyWorkflow(ctx context.Context, assertion, audienc
 	if !repositoryRE.MatchString(run.Repository) || run.Owner == "" || run.OwnerID <= 0 {
 		return WorkflowRun{}, fmt.Errorf("%w: token names no repository", errWorkflowRefused)
 	}
+	if exp, err := claims.GetExpirationTime(); err == nil && exp != nil {
+		run.Expires = exp.Time
+	}
 	accountID, installed, err := g.installation(ctx, run.Repository)
 	if err != nil {
 		return WorkflowRun{}, err
@@ -133,6 +151,27 @@ func (g *GitHubActions) IdentifyWorkflow(ctx context.Context, assertion, audienc
 		return WorkflowRun{}, fmt.Errorf("%w: the GitHub App is not installed on %s", errWorkflowRefused, run.Repository)
 	}
 	return run, nil
+}
+
+func (g *GitHubActions) installation(ctx context.Context, repository string) (int64, bool, error) {
+	g.mu.Lock()
+	known, ok := g.installed[repository]
+	g.mu.Unlock()
+	if ok && g.Now().Sub(known.at) < installationTTL {
+		return known.accountID, true, nil
+	}
+	accountID, installed, err := g.lookupInstallation(ctx, repository)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err != nil || !installed {
+		delete(g.installed, repository)
+		return accountID, installed, err
+	}
+	if g.installed == nil {
+		g.installed = map[string]installedApp{}
+	}
+	g.installed[repository] = installedApp{accountID: accountID, at: g.Now()}
+	return accountID, true, nil
 }
 
 // claimString reads a claim GitHub sends as a string or as a number.
@@ -195,9 +234,9 @@ func (g *GitHubActions) fetchKeys(ctx context.Context) (map[string]*rsa.PublicKe
 	return keys, nil
 }
 
-// installation asks GitHub, as the App, which account installed it for the
-// repository. An installation limited to other repositories does not count.
-func (g *GitHubActions) installation(ctx context.Context, repository string) (int64, bool, error) {
+// lookupInstallation asks GitHub, as the App, which account installed it for
+// the repository. An installation limited to other repositories does not count.
+func (g *GitHubActions) lookupInstallation(ctx context.Context, repository string) (int64, bool, error) {
 	now := g.Now()
 	appJWT, err := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 		"iss": g.ClientID,
@@ -247,31 +286,58 @@ func (g *GitHubActions) getJSON(ctx context.Context, endpoint, bearer string, ou
 	return resp.StatusCode, json.Unmarshal(body, out)
 }
 
+// isWorkflowAssertion tells a JWT from the opaque tokens mcp issues.
+func isWorkflowAssertion(token string) bool {
+	return !strings.HasPrefix(token, agentTokenPrefix) && strings.Count(token, ".") == 2
+}
+
+// workflowToken is the row of the account that owns the repository of the
+// run: the principal of a workflow.
+func (a *App) workflowToken(ctx context.Context, assertion string) (WorkflowRun, internal.MCPToken, error) {
+	run, err := a.Workflows.IdentifyWorkflow(ctx, assertion, a.resourceURL())
+	if err != nil {
+		return WorkflowRun{}, internal.MCPToken{}, err
+	}
+	tok, err := a.DB.EnsureGitHubToken(ctx, run.OwnerID, run.Owner)
+	if err != nil {
+		return run, internal.MCPToken{}, fmt.Errorf("token row of %d: %w", run.OwnerID, err)
+	}
+	if tok.Disabled {
+		return run, tok, fmt.Errorf("%w: this account may not use the service", errWorkflowRefused)
+	}
+	return run, tok, nil
+}
+
+// verifyWorkflowAssertion accepts the OIDC token of a run as the bearer of
+// /mcp, for clients that send it as is and cannot exchange it first.
+func (a *App) verifyWorkflowAssertion(ctx context.Context, assertion string, r *http.Request) (*auth.TokenInfo, error) {
+	run, tok, err := a.workflowToken(ctx, assertion)
+	if errors.Is(err, errWorkflowRefused) {
+		slog.Warn("Workflow assertion rejected", "err", err, "repository", run.Repository, "remote", remoteAddr(r))
+		return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
+	}
+	if err != nil {
+		slog.Error("Workflow identification failed", "err", err)
+		return nil, fmt.Errorf("workflow identification: %w", err)
+	}
+	slog.Debug("Workflow assertion accepted", "token_id", tok.ID, "repository", run.Repository, "run_id", run.RunID)
+	return &auth.TokenInfo{UserID: tok.ID, Expiration: run.Expires, Extra: map[string]any{"token": tok}}, nil
+}
+
 // handleWorkflowToken exchanges the OIDC token of a GitHub Actions run for an
 // access token of the account that owns the repository. There is no refresh
 // token: a run asks again.
 func (a *App) handleWorkflowToken(w http.ResponseWriter, r *http.Request, form url.Values) {
 	ctx, now := r.Context(), a.Now()
-	run, err := a.Workflows.IdentifyWorkflow(ctx, form.Get("assertion"), a.resourceURL())
+	run, tok, err := a.workflowToken(ctx, form.Get("assertion"))
 	if errors.Is(err, errWorkflowRefused) {
-		slog.Warn("Workflow token refused", "err", err, "remote", remoteAddr(r))
+		slog.Warn("Workflow token refused", "err", err, "repository", run.Repository, "remote", remoteAddr(r))
 		oauthError(w, http.StatusBadRequest, "invalid_grant", err.Error())
 		return
 	}
 	if err != nil {
 		slog.Error("Workflow identification failed", "err", err)
-		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "could not reach GitHub, retry later")
-		return
-	}
-	tok, err := a.DB.EnsureGitHubToken(ctx, run.OwnerID, run.Owner)
-	if err != nil {
-		slog.Error("Workflow token row failed", "github_id", run.OwnerID, "err", err)
-		oauthError(w, http.StatusInternalServerError, "server_error", "internal error")
-		return
-	}
-	if tok.Disabled {
-		slog.Warn("Workflow of a disabled account refused", "token_id", tok.ID, "repository", run.Repository)
-		oauthError(w, http.StatusBadRequest, "invalid_grant", "this account may not use the service")
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "could not identify the workflow, retry later")
 		return
 	}
 	access, accessHash, err1 := newSecret(agentTokenPrefix)

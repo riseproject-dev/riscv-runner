@@ -181,7 +181,7 @@ ORDER BY g.created_at;
 | no line at all, and the agent reports that it cannot find how to sign in | `MCP_PUBLIC_URL` is not the URL the user added to the agent |
 | the agent reports `invalid_redirect_uri` when registering | The agent's callback is neither on loopback nor in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/mcp/oauth.go)) |
 
-**A workflow cannot get a token.** The `error_description` of the answer, shown in the workflow log, and the `Workflow token refused` line of the `mcp` logs say why:
+**A workflow cannot get a token.** The `error_description` of the answer, shown in the workflow log, and the `Workflow token refused` line of the `mcp` logs say why. A workflow that sends its OIDC token as the bearer of `/mcp` gets a 401 with the same reasons, logged as `Workflow assertion rejected`. For such a workflow, uninstalling the App takes effect within five minutes:
 
 | Reason | Meaning |
 |---|---|
