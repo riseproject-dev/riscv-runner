@@ -60,12 +60,7 @@ Anyone who holds the token can allocate machines. Keep it out of files that are 
 | `release` | Releases a machine. Its SSH key stops working and the machine is deleted |
 | `list_machines` | Lists the machines currently allocated with this token |
 
-The machine types currently offered:
-
-| Name | Hardware |
-|---|---|
-| `scaleway-em-rv1` | Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC) |
-| `spacemit-k3` | SpacemiT K3 (RVA23) |
+The only machine type currently offered is `scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC).
 
 ## Use a machine
 
