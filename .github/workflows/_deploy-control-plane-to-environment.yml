@@ -97,12 +97,16 @@ jobs:
         working-directory: control-plane
         run: python3 ./bin/check-health.py ${{ case(inputs.environment == 'staging', '--staging', '') }}
 
+  trigger:
+    name: "trigger samples on ${{ inputs.environment }}"
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    steps:
       - name: Trigger sample workflow
         env:
           GH_TOKEN: ${{ secrets.riscv-runner-sample-access-token }}
           GH_REPO: riseproject-${{ case(inputs.environment == 'staging', 'staging', 'dev') }}/riscv-runner-sample
-          GH_WORKFLOW: ci.yml
         run: |
-          gh workflow run ${GH_WORKFLOW} --repo ${GH_REPO}
+          gh workflow run ci.yml --repo ${GH_REPO}
           sleep 5
-          gh run watch $(gh run list --repo ${GH_REPO} --workflow ${GH_WORKFLOW} --limit 1 --json databaseId --jq '.[0].databaseId') --repo ${GH_REPO} --interval 300 --exit-status
+          gh run watch $(gh run list --repo ${GH_REPO} --workflow ci.yml --limit 1 --json databaseId --jq '.[0].databaseId') --repo ${GH_REPO} --interval 900 --exit-status
