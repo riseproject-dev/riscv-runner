@@ -95,6 +95,9 @@ func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Reques
 			"disabled", t.Disabled, "remote", remoteAddr(r))
 		return nil, fmt.Errorf("%w: unknown or disabled token", auth.ErrInvalidToken)
 	}
+	if t.GitHubID != 0 {
+		t.MaxMachines, t.MaxLifetime = internal.MCPUserQuota(a.Config.UserConfigs, t.GitHubID)
+	}
 	// Static tokens carry no expiration; the middleware enforces this one.
 	return &auth.TokenInfo{UserID: t.ID, Expiration: expires, Extra: map[string]any{"token": t}}, nil
 }

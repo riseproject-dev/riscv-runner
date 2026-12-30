@@ -69,7 +69,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		ID: "placeholder", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
 	}
 	db.TokensByHash[string(hashToken(otherToken))] = internal.MCPToken{
-		ID: "other", MaxMachines: 2, MaxLifetime: 8 * time.Hour, Configs: []string{"spacemit-k3"},
+		ID: "other", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
 	}
 	db.TokensByHash[string(hashToken("disabled"))] = internal.MCPToken{
 		ID: "disabled", MaxMachines: 2, MaxLifetime: 8 * time.Hour, Disabled: true,
@@ -90,7 +90,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		PublicURL:  "https://as.example",
 		MachineConfigs: []internal.MCPMachineConfig{
 			{Name: "scaleway-em-rv1", Description: "EM-RV1", Selector: testSel, Public: true},
-			{Name: "spacemit-k3", Description: "K3", Selector: testK3Sel},
+			{Name: "spacemit-k3", Description: "K3", Selector: testK3Sel, UserIDs: []int64{1}},
 		},
 	}
 	cfg.RunnerImage = cfg.DefaultRunnerImage()
@@ -239,7 +239,9 @@ func TestMCP_ListConfigs(t *testing.T) {
 	if code := call(t, cs, "list_configs", map[string]any{}, &out); code != "" {
 		t.Fatalf("code %s", code)
 	}
-	if len(out.Configs) != 1 || out.Configs[0].Name != "scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 {
+	// A static token sees the restricted configs too.
+	if len(out.Configs) != 2 || out.Configs[0].Name != "scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 ||
+		out.Configs[1].Name != "spacemit-k3" {
 		t.Errorf("configs = %+v", out.Configs)
 	}
 }

@@ -58,10 +58,8 @@ func newOAuthEnv(t *testing.T) *testEnv {
 		"bob-code":      {ID: 2, Login: "bob"},
 		"disabled-code": {ID: 3, Login: "gone"},
 	}}
-	e.db.TokensByGitHubID[1] = internal.MCPToken{
-		ID: "gh-alice", MaxMachines: 1, MaxLifetime: time.Hour, Configs: []string{"spacemit-k3"},
-	}
-	e.db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-gone", MaxMachines: 1, MaxLifetime: time.Hour, Disabled: true}
+	e.app.Config.UserConfigs = map[int64]internal.MCPUserConfig{1: {MaxMachines: 2}}
+	e.db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-3", Disabled: true}
 	h = e.app.Routes()
 	return e
 }
@@ -323,47 +321,88 @@ func TestOAuth_SignInAndRefresh(t *testing.T) {
 	}
 }
 
-// Any GitHub user may sign in. A first sign-in gets the default quota and
-// the public configs only; the others need a grant on the row.
+// Any GitHub user may sign in, with the default quota and the public
+// configs. The config and quota tables grant more to the users they name.
 func TestOAuth_NewUserAndGrants(t *testing.T) {
 	e := newOAuthEnv(t)
+	e.bootPods(t)
 	clientID := e.register(t, "http://localhost/callback")
-	configsOf := func(githubCode string) []string {
+	session := func(githubCode string) *mcp.ClientSession {
 		t.Helper()
 		back := e.signIn(t, &browser{t: t}, e.authorizeURL(clientID, nil), githubCode, "approve")
 		status, tok := e.token(t, codeForm(clientID, back.Query().Get("code")))
 		if status != http.StatusOK {
 			t.Fatalf("%s: token status %d", githubCode, status)
 		}
-		cs := e.client(t, tok.AccessToken, nil)
+		return e.client(t, tok.AccessToken, nil)
+	}
+	configs := func(cs *mcp.ClientSession) []string {
+		t.Helper()
 		var out ListConfigsOutput
 		if code := call(t, cs, "list_configs", struct{}{}, &out); code != "" {
-			t.Fatalf("%s: list_configs: %s", githubCode, code)
+			t.Fatalf("list_configs: %s", code)
 		}
 		var names []string
 		for _, c := range out.Configs {
 			names = append(names, c.Name)
 		}
-		wantK3 := ""
-		if !slices.Contains(names, "spacemit-k3") {
-			wantK3 = codeUnknownConfig
-		}
-		if code := call(t, cs, "allocate", AllocateInput{Config: "spacemit-k3"}, nil); code != wantK3 {
-			t.Errorf("%s: allocate spacemit-k3 = %q, want %q", githubCode, code, wantK3)
-		}
 		return names
 	}
-	e.bootPods(t)
+	allocate := func(cs *mcp.ClientSession, config string) (string, time.Duration) {
+		t.Helper()
+		var m AllocateOutput
+		code := call(t, cs, "allocate", AllocateInput{Config: config}, &m)
+		if code != "" {
+			return code, 0
+		}
+		hard, err := time.Parse(time.RFC3339, m.HardDeadline)
+		if err != nil {
+			t.Fatalf("hard_deadline %q: %v", m.HardDeadline, err)
+		}
+		return "", hard.Sub(e.app.Now()).Round(time.Hour)
+	}
 
-	if got := configsOf("bob-code"); !slices.Equal(got, []string{"scaleway-em-rv1"}) {
+	bob := session("bob-code")
+	if got := configs(bob); !slices.Equal(got, []string{"scaleway-em-rv1"}) {
 		t.Errorf("new user sees %v", got)
 	}
-	bob := e.db.TokensByGitHubID[2]
-	if bob.ID != "gh-2" || bob.MaxMachines != internal.MCPDefaultMaxMachines || bob.MaxLifetime != internal.MCPDefaultMaxLifetime {
-		t.Errorf("row of the new user = %+v", bob)
+	if code, _ := allocate(bob, "spacemit-k3"); code != codeUnknownConfig {
+		t.Errorf("new user allocating a restricted config: %q", code)
 	}
-	if got := configsOf("alice-code"); !slices.Equal(got, []string{"scaleway-em-rv1", "spacemit-k3"}) {
+	if code, lifetime := allocate(bob, "scaleway-em-rv1"); code != "" || lifetime != internal.MCPDefaultMaxLifetime {
+		t.Errorf("new user's machine: %q, lifetime %v", code, lifetime)
+	}
+	if code, _ := allocate(bob, "scaleway-em-rv1"); code != codeQuotaExceeded {
+		t.Errorf("new user's second machine: %q", code)
+	}
+	if row := e.db.TokensByGitHubID[2]; row.ID != "gh-2" || row.Description != "GitHub user bob" {
+		t.Errorf("row of the new user = %+v", row)
+	}
+
+	alice := session("alice-code")
+	if got := configs(alice); !slices.Equal(got, []string{"scaleway-em-rv1", "spacemit-k3"}) {
 		t.Errorf("granted user sees %v", got)
+	}
+	for _, config := range []string{"spacemit-k3", "scaleway-em-rv1"} {
+		if code, _ := allocate(alice, config); code != "" {
+			t.Errorf("granted user allocating %s: %q", config, code)
+		}
+	}
+	if code, _ := allocate(alice, "scaleway-em-rv1"); code != codeQuotaExceeded {
+		t.Errorf("granted user's third machine: %q", code)
+	}
+}
+
+func TestUserQuota(t *testing.T) {
+	configs := map[int64]internal.MCPUserConfig{1: {MaxMachines: 3}, 2: {MaxLifetime: time.Hour}}
+	for id, want := range map[int64]internal.MCPUserConfig{
+		1: {MaxMachines: 3, MaxLifetime: internal.MCPDefaultMaxLifetime},
+		2: {MaxMachines: internal.MCPDefaultMaxMachines, MaxLifetime: time.Hour},
+		3: {MaxMachines: internal.MCPDefaultMaxMachines, MaxLifetime: internal.MCPDefaultMaxLifetime},
+	} {
+		if n, d := internal.MCPUserQuota(configs, id); n != want.MaxMachines || d != want.MaxLifetime {
+			t.Errorf("user %d: %d machines, %v", id, n, d)
+		}
 	}
 }
 

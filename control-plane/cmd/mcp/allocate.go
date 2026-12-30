@@ -128,7 +128,7 @@ func (a *App) reserveMachine(ctx context.Context, tok internal.MCPToken, cfg int
 	}
 	for range nameReservationTries {
 		m.PodName = a.Config.NewPodName(internal.WorkloadMCP)
-		err := a.DB.InsertMachine(ctx, m)
+		err := a.DB.InsertMachine(ctx, m, tok.MaxMachines)
 		switch {
 		case err == nil:
 			return m, nil

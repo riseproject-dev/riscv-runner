@@ -32,6 +32,8 @@ type Config struct {
 	OAuthRedirectURIs []string
 	// MachineConfigs is what agents may allocate.
 	MachineConfigs []internal.MCPMachineConfig
+	// UserConfigs are the quotas of the GitHub users above the default.
+	UserConfigs map[int64]internal.MCPUserConfig
 }
 
 // JBAddr is the jumpbox host:port the MCP pods dial.
@@ -59,6 +61,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		KeyType:        env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
 		PublicURL:      strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
 		MachineConfigs: internal.MCPMachineConfigs,
+		UserConfigs:    internal.MCPUserConfigs,
 	}
 	cfg.LoadKube(env)
 	if cfg.GitHubClientID = env.Optional("MCP_GITHUB_CLIENT_ID", ""); cfg.GitHubClientID != "" {

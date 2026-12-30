@@ -49,13 +49,17 @@ type MCPMachineConfig struct {
 	Name        string
 	Description string
 	Selector    NodeSelector
-	// Public configs are open to every token. The others need the config
-	// name in MCPToken.Configs.
-	Public bool
+	// Public configs are open to every GitHub user. The others are open
+	// to the users in UserIDs only.
+	Public  bool
+	UserIDs []int64
 }
 
 // MCPMachineConfigs lists what agents may allocate. Names are part of the public
 // MCP contract (list_configs / allocate), so renaming one breaks clients.
+// UserIDs and MCPUserConfigs take GitHub user IDs. Get one with:
+//
+//	gh api users/<username> --jq '.id'
 var MCPMachineConfigs = []MCPMachineConfig{
 	{
 		Name:        BoardScalewayEMRV1,
@@ -68,6 +72,33 @@ var MCPMachineConfigs = []MCPMachineConfig{
 		Description: "SpacemiT K3 (RVA23)",
 		Selector:    NodeSelector{Board: BoardSpacemitK3, Provider: ProviderRISE},
 	},
+}
+
+// MCPUserConfig is the quota of one GitHub user. A zero field keeps the default.
+type MCPUserConfig struct {
+	MaxMachines int
+	MaxLifetime time.Duration
+}
+
+// MCPUserConfigs is keyed by GitHub user ID.
+var MCPUserConfigs = map[int64]MCPUserConfig{}
+
+// Quota of a GitHub user with no entry in MCPUserConfigs.
+const (
+	MCPDefaultMaxMachines = 1
+	MCPDefaultMaxLifetime = 4 * time.Hour
+)
+
+// MCPUserQuota resolves a GitHub user's quota from configs.
+func MCPUserQuota(configs map[int64]MCPUserConfig, githubID int64) (maxMachines int, maxLifetime time.Duration) {
+	c := configs[githubID]
+	if c.MaxMachines == 0 {
+		c.MaxMachines = MCPDefaultMaxMachines
+	}
+	if c.MaxLifetime == 0 {
+		c.MaxLifetime = MCPDefaultMaxLifetime
+	}
+	return c.MaxMachines, c.MaxLifetime
 }
 
 // The jumpbox's public address. One process serves both stages, each on its
@@ -89,26 +120,23 @@ const (
 	MCPSecretDir = "/etc/rise-riscv-runner/secret"
 )
 
-// Quota of the tokens row created when a GitHub user first signs in.
-const (
-	MCPDefaultMaxMachines = 1
-	MCPDefaultMaxLifetime = 4 * time.Hour
-)
-
 // MCPToken is one row of the tokens table.
 type MCPToken struct {
 	ID          string
 	Description string
+	// MaxMachines and MaxLifetime come from the row for a static token and
+	// from MCPUserConfigs for a GitHub user.
 	MaxMachines int
 	MaxLifetime time.Duration
 	Disabled    bool
-	// Configs are the non-public machine configs granted to this token.
-	Configs []string
+	// GitHubID is 0 for a static token.
+	GitHubID int64
 }
 
-// MayUse reports whether the token may list and allocate the config.
+// MayUse reports whether the token may list and allocate the config. Static
+// tokens are issued by hand and may use every config.
 func (t MCPToken) MayUse(c MCPMachineConfig) bool {
-	return c.Public || slices.Contains(t.Configs, c.Name)
+	return t.GitHubID == 0 || c.Public || slices.Contains(c.UserIDs, t.GitHubID)
 }
 
 // MCPOAuthClient is one row of the oauth_clients table: an agent that
@@ -301,13 +329,13 @@ func (d *pgMCPDB) updateMachine(ctx context.Context, sql string, args ...any) (M
 	return m, err
 }
 
-const tokenColumns = `t.id, t.description, t.max_machines, EXTRACT(EPOCH FROM t.max_lifetime)::float8,
-	t.disabled, t.configs`
+const tokenColumns = `t.id, t.description, COALESCE(t.max_machines, 0),
+	COALESCE(EXTRACT(EPOCH FROM t.max_lifetime), 0)::float8, t.disabled, COALESCE(t.github_id, 0)`
 
 func scanToken(row pgx.Row, extra ...any) (MCPToken, bool, error) {
 	var t MCPToken
 	var lifetimeSecs float64
-	dest := append([]any{&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled, &t.Configs}, extra...)
+	dest := append([]any{&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled, &t.GitHubID}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPToken{}, false, nil
@@ -324,16 +352,13 @@ func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bo
 		`SELECT `+tokenColumns+` FROM tokens t WHERE t.token_hash = $1`, hash))
 }
 
-// The no-op update makes RETURNING yield the row an operator or an earlier
-// sign-in already created, with its own ID, quota and grants.
+// The description follows the login, which a user can change.
 func (d *pgMCPDB) EnsureGitHubToken(ctx context.Context, githubID int64, login string) (MCPToken, error) {
 	t, _, err := scanToken(d.q(ctx).QueryRow(ctx, `
-		INSERT INTO tokens AS t (id, github_id, description, max_machines, max_lifetime)
-		VALUES ($1, $2, $3, $4, make_interval(secs => $5))
-		ON CONFLICT (github_id) DO UPDATE SET github_id = EXCLUDED.github_id
+		INSERT INTO tokens AS t (id, github_id, description) VALUES ($1, $2, $3)
+		ON CONFLICT (github_id) DO UPDATE SET description = EXCLUDED.description
 		RETURNING `+tokenColumns,
-		"gh-"+strconv.FormatInt(githubID, 10), githubID, "GitHub user "+login,
-		MCPDefaultMaxMachines, MCPDefaultMaxLifetime.Seconds()))
+		"gh-"+strconv.FormatInt(githubID, 10), githubID, "GitHub user "+login))
 	return t, err
 }
 
@@ -470,7 +495,7 @@ func (d *pgMCPDB) CountActiveMachines(ctx context.Context, tokenID string) (int,
 	return n, err
 }
 
-func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
+func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine, maxMachines int) error {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -479,9 +504,9 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine) error {
 
 	// The row lock serializes allocations per token, so two concurrent
 	// allocate calls cannot both pass the quota check.
-	var maxMachines int
-	err = tx.QueryRow(ctx, `SELECT max_machines FROM tokens WHERE id = $1 AND NOT disabled FOR UPDATE`,
-		m.TokenID).Scan(&maxMachines)
+	var locked string
+	err = tx.QueryRow(ctx, `SELECT id FROM tokens WHERE id = $1 AND NOT disabled FOR UPDATE`,
+		m.TokenID).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("token %q not found or disabled", m.TokenID)
 	}

@@ -149,16 +149,16 @@ func TestMCPDB_Postgres(t *testing.T) {
 		}
 	}
 
-	if err := db.InsertMachine(ctx, machine("m1", "1")); err != nil {
+	if err := db.InsertMachine(ctx, machine("m1", "1"), 2); err != nil {
 		t.Fatalf("insert m1: %v", err)
 	}
-	if err := db.InsertMachine(ctx, machine("m1", "x")); !errors.Is(err, ErrDuplicatePodName) {
+	if err := db.InsertMachine(ctx, machine("m1", "x"), 2); !errors.Is(err, ErrDuplicatePodName) {
 		t.Errorf("duplicate insert: %v", err)
 	}
-	if err := db.InsertMachine(ctx, machine("m2", "2")); err != nil {
+	if err := db.InsertMachine(ctx, machine("m2", "2"), 2); err != nil {
 		t.Fatalf("insert m2: %v", err)
 	}
-	if err := db.InsertMachine(ctx, machine("m3", "3")); !errors.Is(err, ErrMCPQuotaExceeded) {
+	if err := db.InsertMachine(ctx, machine("m3", "3"), 2); !errors.Is(err, ErrMCPQuotaExceeded) {
 		t.Errorf("third insert: %v want quota", err)
 	}
 	if n, err := db.CountActiveMachines(ctx, "placeholder"); err != nil || n != 2 {
@@ -226,23 +226,13 @@ func TestMCPDB_Postgres(t *testing.T) {
 		t.Errorf("names = %v %v", names, err)
 	}
 
-	if len(tok.Configs) != 0 {
-		t.Errorf("placeholder grants = %v", tok.Configs)
+	if tok.GitHubID != 0 {
+		t.Errorf("placeholder github id = %d", tok.GitHubID)
 	}
-	if _, err := db.pool.Exec(ctx, `INSERT INTO tokens (id, github_id, description, max_machines, max_lifetime, configs)
-		VALUES ('gh-alice', 42, 'alice', 3, '1 hour', '{spacemit-k3}')`); err != nil {
-		t.Fatal(err)
-	}
-	alice, err := db.EnsureGitHubToken(ctx, 42, "renamed")
-	if err != nil || alice.ID != "gh-alice" || alice.Description != "alice" || alice.MaxMachines != 3 ||
-		alice.MaxLifetime != time.Hour || len(alice.Configs) != 1 || alice.Configs[0] != "spacemit-k3" {
-		t.Fatalf("existing github token = %+v err=%v", alice, err)
-	}
-	for range 2 {
-		bob, err := db.EnsureGitHubToken(ctx, 43, "bob")
-		if err != nil || bob.ID != "gh-43" || bob.Description != "GitHub user bob" || bob.Disabled || len(bob.Configs) != 0 ||
-			bob.MaxMachines != MCPDefaultMaxMachines || bob.MaxLifetime != MCPDefaultMaxLifetime {
-			t.Fatalf("new github token = %+v err=%v", bob, err)
+	for _, login := range []string{"alice", "alice-renamed"} {
+		alice, err := db.EnsureGitHubToken(ctx, 42, login)
+		if err != nil || alice.ID != "gh-42" || alice.Description != "GitHub user "+login || alice.Disabled || alice.GitHubID != 42 {
+			t.Fatalf("github token = %+v err=%v", alice, err)
 		}
 	}
 
@@ -273,7 +263,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 	if _, ok, _ := db.GetOAuthRequest(ctx, req.StateHash, now.Add(11*time.Minute)); ok {
 		t.Error("expired request returned")
 	}
-	if ok, err := db.SetOAuthRequestUser(ctx, req.StateHash, "gh-alice", "alice", now); !ok || err != nil {
+	if ok, err := db.SetOAuthRequestUser(ctx, req.StateHash, "gh-42", "alice", now); !ok || err != nil {
 		t.Fatalf("set user: ok=%v err=%v", ok, err)
 	}
 	if ok, _ := db.SetOAuthRequestUser(ctx, req.StateHash, "placeholder", "mallory", now); ok {
@@ -286,7 +276,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 		t.Error("request with a code still pending")
 	}
 	taken, ok, err := db.TakeOAuthRequestByCode(ctx, []byte("code"), now)
-	if err != nil || !ok || taken.TokenID != "gh-alice" || taken.GitHubLogin != "alice" || taken.CodeChallenge != "cc" {
+	if err != nil || !ok || taken.TokenID != "gh-42" || taken.GitHubLogin != "alice" || taken.CodeChallenge != "cc" {
 		t.Fatalf("take = %+v ok=%v err=%v", taken, ok, err)
 	}
 	if _, ok, err := db.TakeOAuthRequestByCode(ctx, []byte("code"), now); ok || err != nil {
@@ -294,14 +284,14 @@ func TestMCPDB_Postgres(t *testing.T) {
 	}
 
 	grant := MCPOAuthGrant{
-		TokenID: "gh-alice", ClientID: "c1", AccessHash: []byte("a1"), AccessExpiresAt: now.Add(time.Hour),
+		TokenID: "gh-42", ClientID: "c1", AccessHash: []byte("a1"), AccessExpiresAt: now.Add(time.Hour),
 		RefreshHash: []byte("r1"), RefreshExpiresAt: now.Add(24 * time.Hour),
 	}
 	if err := db.InsertOAuthGrant(ctx, grant, now); err != nil {
 		t.Fatal(err)
 	}
 	gt, expires, ok, err := db.GetTokenByAccessHash(ctx, []byte("a1"))
-	if err != nil || !ok || gt.ID != "gh-alice" || !expires.Equal(now.Add(time.Hour)) {
+	if err != nil || !ok || gt.ID != "gh-42" || gt.GitHubID != 42 || !expires.Equal(now.Add(time.Hour)) {
 		t.Fatalf("access token = %+v %v ok=%v err=%v", gt, expires, ok, err)
 	}
 	next := grant
@@ -321,7 +311,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 		t.Error("old access token still resolves")
 	}
 
-	if _, err := db.pool.Exec(ctx, `UPDATE tokens SET disabled = true WHERE id = 'gh-alice'`); err != nil {
+	if _, err := db.pool.Exec(ctx, `UPDATE tokens SET disabled = true WHERE id = 'gh-42'`); err != nil {
 		t.Fatal(err)
 	}
 	if gt, _, ok, err := db.GetTokenByAccessHash(ctx, []byte("a2")); err != nil || !ok || !gt.Disabled {

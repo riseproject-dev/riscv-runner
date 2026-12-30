@@ -886,10 +886,10 @@ The statements are written for prod. For staging, use the schema `"mcp-staging"`
    ssh -t root@$CP "psql '$(cat pg-url)'"
    ```
 
-3. If the tokens of one user leaked, find the ID of the user's row. It is `gh-` followed by the numeric GitHub ID unless the row was created by hand, and the `OAuth tokens issued` log lines carry it as `token_id` next to the GitHub login:
+3. If the tokens of one user leaked, find the ID of the user's row. It is `gh-` followed by the numeric GitHub ID, and the `OAuth tokens issued` log lines carry it as `token_id` next to the GitHub login:
 
    ```sql
-   SELECT id, github_id, description, disabled FROM "mcp-prod".tokens WHERE github_id IS NOT NULL;
+   SELECT id, description, disabled FROM "mcp-prod".tokens WHERE github_id IS NOT NULL;
    ```
 
    Then end every session of that user. It answers `DELETE` followed by the number of sessions:

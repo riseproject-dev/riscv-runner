@@ -128,10 +128,9 @@ CREATE TABLE tokens (
     token_hash    BYTEA UNIQUE,                   -- sha256 of a static agent bearer token, if the row has one
     github_id     BIGINT UNIQUE,                  -- numeric GitHub user ID that signs in as this row
     description   TEXT NOT NULL,
-    max_machines  INT NOT NULL,                   -- concurrent active machines
-    max_lifetime  INTERVAL NOT NULL,              -- hard_deadline = created_at + max_lifetime
+    max_machines  INT,                            -- static tokens: concurrent active machines
+    max_lifetime  INTERVAL,                       -- static tokens: hard_deadline = created_at + max_lifetime
     disabled      BOOLEAN NOT NULL DEFAULT FALSE,
-    configs       TEXT[] NOT NULL DEFAULT '{}',   -- non-public machine configs granted to this row
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -194,19 +193,19 @@ CREATE INDEX idx_oauth_grants_client ON oauth_grants (client_id);
 CREATE INDEX idx_oauth_requests_client ON oauth_requests (client_id);
 ```
 
-A schema created before sign-in with GitHub existed needs the `tokens` changes below, then the three `oauth_*` tables and their indexes from the block above. The `UPDATE` keeps the existing static tokens able to allocate the configs that are no longer public:
-
+A schema created before sign-in with GitHub existed needs the `tokens` changes below, then the three `oauth_*` tables and their indexes from the block above. 
 ```sql
 SET search_path TO "mcp-prod";
 
 ALTER TABLE tokens ALTER COLUMN token_hash DROP NOT NULL;
+ALTER TABLE tokens ALTER COLUMN max_machines DROP NOT NULL;
+ALTER TABLE tokens ALTER COLUMN max_lifetime DROP NOT NULL;
 ALTER TABLE tokens ADD COLUMN github_id BIGINT UNIQUE;
-ALTER TABLE tokens ADD COLUMN configs TEXT[] NOT NULL DEFAULT '{}';
-UPDATE tokens SET configs = '{spacemit-k3}';
 ```
 
-- A `tokens` row is a principal: it owns machines and carries the quota. It is reached with a static bearer token (`token_hash`), by signing in with GitHub (`github_id`), or both. Any GitHub user may sign in: the first sign-in creates the row `gh-<github_id>` with the default quota (`MCPDefaultMaxMachines`, `MCPDefaultMaxLifetime` in `internal/mcp.go`) and no grant. A user whose row is `disabled` is refused.
-- A machine config is either public, open to every row, or listed in the `configs` of the rows that may use it. `list_configs` and `allocate` hide the configs a row has no grant for. Which configs are public is the `Public` field of `MCPMachineConfigs`.
+- A `tokens` row is a principal: it owns machines and carries the quota. It is reached with a static bearer token (`token_hash`), by signing in with GitHub (`github_id`), or both. Any GitHub user may sign in: the first sign-in creates the row `gh-<github_id>`, and later ones update its description with the current login. A user whose row is `disabled` is refused.
+- What a GitHub user may do is in code, not in the row: `MCPMachineConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go) names the users of each non-public config, and `MCPUserConfigs` the users with more than the default quota. `list_configs` and `allocate` hide the configs a user has no grant for. The quota columns of a GitHub row are `NULL`.
+- A static token takes its quota from its row and may use every config.
 - An OAuth access token resolves to its `tokens` row through `oauth_grants` at each request, so disabling the row cuts off every agent of that user at once. Refreshing replaces both hashes of the grant in place.
 - Only hashes of states, codes and tokens are stored. An `oauth_requests` row is deleted when its code is redeemed, so a code works once.
 - The reaper deletes expired requests and grants, and the clients older than 30 days that hold neither. Registration is unauthenticated, so this is what bounds `oauth_clients`.

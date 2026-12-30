@@ -82,12 +82,10 @@ func (f *FakeMCPDB) EnsureGitHubToken(ctx context.Context, githubID int64, login
 	defer f.mu.Unlock()
 	t, ok := f.TokensByGitHubID[githubID]
 	if !ok {
-		t = internal.MCPToken{
-			ID: fmt.Sprintf("gh-%d", githubID), Description: "GitHub user " + login,
-			MaxMachines: internal.MCPDefaultMaxMachines, MaxLifetime: internal.MCPDefaultMaxLifetime,
-		}
-		f.TokensByGitHubID[githubID] = t
+		t.ID = fmt.Sprintf("gh-%d", githubID)
 	}
+	t.Description, t.GitHubID = "GitHub user "+login, githubID
+	f.TokensByGitHubID[githubID] = t
 	return t, nil
 }
 
@@ -96,8 +94,12 @@ func (f *FakeMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (inte
 	defer f.mu.Unlock()
 	for _, g := range f.OAuthGrants {
 		if bytes.Equal(g.AccessHash, hash) {
-			t, ok := f.tokenLocked(g.TokenID)
-			return t, g.AccessExpiresAt, ok, nil
+			for id, t := range f.TokensByGitHubID {
+				if t.ID == g.TokenID {
+					t.GitHubID = id
+					return t, g.AccessExpiresAt, true, nil
+				}
+			}
 		}
 	}
 	return internal.MCPToken{}, time.Time{}, false, nil
@@ -249,7 +251,7 @@ func (f *FakeMCPDB) CountActiveMachines(ctx context.Context, tokenID string) (in
 	return f.countActiveLocked(tokenID), nil
 }
 
-func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine) error {
+func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine, maxMachines int) error {
 	if f.OnInsertMachine != nil {
 		if err := f.OnInsertMachine(m); err != nil {
 			return err
@@ -257,7 +259,7 @@ func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine) er
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if tok, ok := f.tokenLocked(m.TokenID); ok && f.countActiveLocked(m.TokenID) >= tok.MaxMachines {
+	if f.countActiveLocked(m.TokenID) >= maxMachines {
 		return internal.ErrMCPQuotaExceeded
 	}
 	if _, dup := f.Machines[m.PodName]; dup {
