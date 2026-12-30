@@ -100,7 +100,9 @@ func tokenFrom(req *mcp.CallToolRequest) (internal.MCPToken, error) {
 func (a *App) mcpHandler() http.Handler {
 	srv := a.newMCPServer()
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, Logger: slog.Default()})
+		// Scaleway's envoy sidecar reaches us over loopback with the public Host,
+		// which trips the SDK's DNS-rebinding check. Bearer auth makes it moot.
+		&mcp.StreamableHTTPOptions{Stateless: true, Logger: slog.Default(), DisableLocalhostProtection: true})
 	return auth.RequireBearerToken(a.verifyAgentToken,
 		&auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
 }
