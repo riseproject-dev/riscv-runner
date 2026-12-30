@@ -176,6 +176,7 @@ type MCPDB interface {
 	// its expiry. The caller checks the expiry and the disabled flag.
 	GetTokenByAccessHash(ctx context.Context, hash []byte) (MCPToken, time.Time, bool, error)
 
+	// InsertOAuthClient keeps the row of an ID that is already registered.
 	InsertOAuthClient(ctx context.Context, c MCPOAuthClient) error
 	GetOAuthClient(ctx context.Context, id string) (MCPOAuthClient, bool, error)
 

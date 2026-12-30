@@ -3,12 +3,15 @@
 package main
 
 import (
+	"crypto/rsa"
 	"fmt"
 	"net"
 	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
@@ -28,6 +31,8 @@ type Config struct {
 	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
 	GitHubClientID     string
 	GitHubClientSecret string
+	// GitHubPrivateKey authenticates as the App, to see where it is installed.
+	GitHubPrivateKey *rsa.PrivateKey
 	// OAuthRedirectURIs are the non-loopback callbacks agents may register.
 	OAuthRedirectURIs []string
 	// UserConfigs is who may allocate what.
@@ -73,6 +78,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg.LoadKube(env)
 	cfg.GitHubClientID = env.Required("MCP_GITHUB_CLIENT_ID")
 	cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
+	githubPrivateKey := env.Secret("MCP_GITHUB_PRIVATE_KEY")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -86,6 +92,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
 	}
 	var err error
+	if cfg.GitHubPrivateKey, err = jwt.ParseRSAPrivateKeyFromPEM([]byte(githubPrivateKey)); err != nil {
+		return Config{}, fmt.Errorf("MCP_GITHUB_PRIVATE_KEY: %w", err)
+	}
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {
 		return Config{}, fmt.Errorf("MCP_JB_HOST_KEYS: %w", err)
 	}

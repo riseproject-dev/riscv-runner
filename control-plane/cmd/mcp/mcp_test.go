@@ -101,6 +101,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		"disabled-code": {ID: 3, Login: "gone"},
 	}})
 	db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-3", Disabled: true}
+	app.Workflows = &fakeWorkflows{}
 	app.ReadyWait = 2 * time.Second
 	app.ReadyPoll = 10 * time.Millisecond
 	app.ProgressEvery = 50 * time.Millisecond
@@ -602,6 +603,7 @@ func TestLoadConfig(t *testing.T) {
 	env := map[string]string{
 		"MCP_GITHUB_CLIENT_ID":     "Iv23x",
 		"MCP_GITHUB_CLIENT_SECRET": "s3cret",
+		"MCP_GITHUB_PRIVATE_KEY":   testRSAKeyPEM(),
 		"POSTGRES_URL":             "postgres://x",
 		"K8S_KUBECONFIG":           "k",
 		"MCP_JB_HOST_KEYS":         hostKey + " comment\n\n# old key\n",
@@ -635,7 +637,7 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) == 0 {
 		t.Errorf("sign-in config = %+v", cfg)
 	}
-	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET"} {
+	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET", "MCP_GITHUB_PRIVATE_KEY"} {
 		bad := map[string]string{}
 		for kk, vv := range env {
 			bad[kk] = vv
@@ -647,10 +649,11 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for k, v := range map[string]string{
-		"MCP_SSH_KEY_TYPE": "dsa",
-		"MCP_JB_HOST_KEYS": "not a key",
-		"MCP_JB_ADDR":      "nohostport",
-		"MCP_PUBLIC_URL":   "http://as.example",
+		"MCP_SSH_KEY_TYPE":       "dsa",
+		"MCP_JB_HOST_KEYS":       "not a key",
+		"MCP_JB_ADDR":            "nohostport",
+		"MCP_PUBLIC_URL":         "http://as.example",
+		"MCP_GITHUB_PRIVATE_KEY": "not a key",
 	} {
 		bad := map[string]string{}
 		for kk, vv := range env {

@@ -11,7 +11,7 @@ Each machine is a fresh container on physical RISC-V hardware, with the same Ubu
 
 ## Requirements
 
-- **A GitHub account.** Users sign in with GitHub. The service only reads the account's ID and login.
+- **A GitHub account.** Users sign in with GitHub. The service only reads the account's ID and login. Workflows authenticate differently, see [From a GitHub Actions workflow](#from-a-github-actions-workflow).
 - **An MCP client** that supports remote servers over HTTP and OAuth sign-in, such as Claude Code.
 - **An OpenSSH client** on the computer the agent runs on.
 
@@ -44,6 +44,42 @@ For clients configured through a JSON file:
 ```
 
 Then sign in from the client. In Claude Code, run `/mcp`, select the server and choose to authenticate. The browser opens GitHub, then a page of the service that asks to confirm which agent gets access. The client stores the resulting token and renews it; signing in again is needed after 30 days without use.
+
+## From a GitHub Actions workflow
+
+A workflow has no browser to sign in with. It proves which repository it runs in with the OIDC token of the run, and receives an access token valid for one hour. No secret is stored in the repository.
+
+1. Install the [RISE RISC-V Runners MCP](https://github.com/apps/rise-risc-v-runners-mcp/installations/new) GitHub App on the account that owns the repository, for all repositories or for the selected ones. The App requests no permission.
+2. Give the job the `id-token: write` permission, and exchange the token before starting the agent:
+
+```yaml
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_URL: https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud
+    steps:
+      - name: Get an access token
+        run: |
+          oidc=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$MCP_URL/mcp" | jq -r .value)
+          token=$(curl -sS "$MCP_URL/oauth/token" \
+            --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+            --data-urlencode "assertion=$oidc" | jq -r '.access_token // error(.error_description)')
+          echo "::add-mask::$token"
+          echo "RISE_RISCV_RUNNER_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Add the server
+        run: |
+          claude mcp add --transport http rise-riscv-runner "$MCP_URL/mcp" \
+            --header "Authorization: Bearer $RISE_RISCV_RUNNER_TOKEN"
+```
+
+The machines of a workflow count against the account that owns the repository, a user or an organization, with the limits below. A job that runs for more than one hour repeats the first step.
+
+A pull request from a fork runs without the `id-token: write` permission, so it cannot get a token.
 
 ## Tools
 

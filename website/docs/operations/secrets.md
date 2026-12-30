@@ -39,6 +39,7 @@ Read by the services at startup:
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
 | MCP sign-in client secret | `rise-riscv-runner-mcp-github-client-secret` (`b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c`) | `mcp` | GitHub (the MCP sign-in App) |
+| MCP sign-in private key | `rise-riscv-runner-mcp-github-private-key` | `mcp` | GitHub (the MCP sign-in App) |
 | Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
@@ -534,9 +535,65 @@ Users who are already signed in are not affected: their agents hold tokens issue
    scw secret version delete b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c revision=<number> region=fr-par
    ```
 
+### MCP sign-in private key
+
+`mcp` signs with it the requests that ask GitHub where the MCP sign-in App is installed, which is what lets a GitHub Actions workflow of an account that installed the App get a token. The App has no permission: whoever holds the key learns which accounts installed the App, and nothing about their repositories. GitHub accepts every private key listed on the App, so the old and the new key both work until the old one is deleted.
+
+Users and workflows that already hold a token are not affected. In the commands below, `<secret ID>` is the ID of `rise-riscv-runner-mcp-github-private-key`, the `mcp-github-private-key` entry of [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml).
+
+1. Open [the MCP sign-in App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp). Under **Private keys**, click **Generate a private key**. The browser downloads a `.pem` file.
+2. Move the file here. On WSL, the downloads folder is `/mnt/c/Users/<your Windows user>/Downloads`:
+
+   ```bash
+   mv ~/Downloads/rise-risc-v-runners-mcp.20*.private-key.pem mcp-key.new
+   ```
+
+3. Check the file. It must print `RSA key ok`:
+
+   ```bash
+   openssl rsa -in mcp-key.new -check -noout
+   ```
+
+4. Store it:
+
+   ```bash
+   scw secret version create <secret ID> data=@mcp-key.new region=fr-par
+   ```
+
+5. [Deploy](#deploy). `mcp` now signs with the new key:
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+6. Check that a workflow of a repository with the App installed still gets a token ([From a GitHub Actions workflow](../mcp#from-a-github-actions-workflow)). If it answers `could not reach GitHub`, **stop**: the old key still works, so fix the new version before going on.
+7. Print the fingerprint of the new key:
+
+   ```bash
+   openssl rsa -in mcp-key.new -pubout -outform DER | openssl sha256 -binary | openssl base64
+   ```
+
+   Back in the App settings, under **Private keys**, keep the key whose fingerprint is `SHA256:` followed by that value. Click **Delete** on every other key.
+
+8. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list <secret ID> region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete <secret ID> revision=<number> region=fr-par
+   ```
+
+9. Delete the file:
+
+   ```bash
+   rm mcp-key.new
+   ```
+
 The client ID is not a secret. It is the `MCP_GITHUB_CLIENT_ID` variable of the `staging` and `prod` environments, and it changes only if the App is created again.
 
-If the App is ever created again, these are its settings: no permission, no webhook, no private key, "Request user authorization (OAuth) during installation" and "Enable Device Flow" off, installable on any account, and one **Callback URL** per stage, `<MCP_PUBLIC_URL>/oauth/github/callback`. Nobody installs it. Then set `MCP_GITHUB_CLIENT_ID` to its client ID, store a client secret as above, and deploy.
+If the App is ever created again, these are its settings: no permission, no webhook, "Request user authorization (OAuth) during installation" and "Enable Device Flow" off, installable on any account, and one **Callback URL** per stage, `<MCP_PUBLIC_URL>/oauth/github/callback`. Accounts install it to let their workflows use the service. Then set `MCP_GITHUB_CLIENT_ID` to its client ID, store a client secret and a private key as above, and deploy.
 
 ## Trace secret
 

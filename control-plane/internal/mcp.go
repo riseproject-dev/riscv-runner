@@ -47,7 +47,8 @@ const (
 // MCPUserConfig is what a token may allocate: how many machines, for how
 // long, and on which boards.
 type MCPUserConfig struct {
-	// UserID is a GitHub user ID. 0 is the entry of every user.
+	// UserID is the ID of a GitHub user, or of an organization for its
+	// workflow runs. 0 is the entry of every one of them.
 	UserID int64
 	// MaxMachines and MaxLifetime fall back to the entry of every user when zero.
 	MaxMachines int
@@ -388,6 +389,7 @@ func (d *pgMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (MCPTok
 func (d *pgMCPDB) InsertOAuthClient(ctx context.Context, c MCPOAuthClient) error {
 	_, err := d.q(ctx).Exec(ctx, `
 		INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (id) DO NOTHING
 	`, c.ID, c.Name, c.RedirectURIs, c.CreatedAt)
 	return err
 }

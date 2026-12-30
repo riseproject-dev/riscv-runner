@@ -181,6 +181,17 @@ ORDER BY g.created_at;
 | no line at all, and the agent reports that it cannot find how to sign in | `MCP_PUBLIC_URL` is not the URL the user added to the agent |
 | the agent reports `invalid_redirect_uri` when registering | The agent's callback is neither on loopback nor in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/mcp/oauth.go)) |
 
+**A workflow cannot get a token.** The `error_description` of the answer, shown in the workflow log, and the `Workflow token refused` line of the `mcp` logs say why:
+
+| Reason | Meaning |
+|---|---|
+| `not a valid GitHub Actions token for audience ...` | The job lacks `id-token: write`, or it requested the token for another audience than `<MCP_PUBLIC_URL>/mcp` |
+| `the GitHub App is not installed on <repository>` | [The MCP sign-in App](https://github.com/apps/rise-risc-v-runners-mcp) is not installed on the account, is suspended, or is installed for other repositories only |
+| `this account may not use the service` | The row of the account is disabled |
+| `could not reach GitHub` (status 503), with `Workflow identification failed` in the logs | GitHub did not answer, or refused the App's private key (see [MCP sign-in private key](secrets#mcp-sign-in-private-key)) |
+
+An organization is granted boards or quota like a user: an entry of `MCPUserConfigs` with the organization's ID as `UserID` (`gh api orgs/<name> --jq .id`). Blocking one is the same `UPDATE`.
+
 **A user does not see a config.** `list_configs` only returns the boards of every user and those of the user's own entry. An `allocate` of any other answers `unknown_config`. Check the `UserID` of the entry against the `token_id` of the user's `OAuth consent given` log lines, which is `gh-` followed by their ID, and check that the grant has been deployed to that stage.
 
 ## Changing the public URL of the MCP service
