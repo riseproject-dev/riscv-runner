@@ -32,6 +32,7 @@ func (a *App) Routes() http.Handler {
 		w.Write([]byte("ok"))
 	})
 	mux.Handle("/mcp", a.mcpHandler())
+	a.oauthRoutes(mux)
 	mux.HandleFunc("POST /jb/v1/lookup", a.handleLookup)
 	mux.HandleFunc("POST /runner/v1/ready", a.handleRunner(false))
 	mux.HandleFunc("POST /runner/v1/pulse", a.handleRunner(true))

@@ -189,5 +189,9 @@ func (a *App) reapOnce(ctx context.Context) error {
 	slog.Debug("Reaper pass", "machines", len(active), "pods", len(pods), "ended", ended,
 		"deleted", len(toDelete), "elapsed_ms", elapsedMS(start))
 	a.logFleetStatus(ctx, len(active), len(pods))
+	now := a.Now()
+	if err := a.DB.PruneOAuth(ctx, now, now.Add(-oauthClientIdleTTL)); err != nil {
+		slog.Warn("OAuth prune failed", "err", err)
+	}
 	return nil
 }

@@ -76,10 +76,11 @@ func wrap[In, Out any](tool string, fn func(ctx context.Context, req *mcp.CallTo
 
 type tokenInfoKey struct{}
 
-// verifyAgentToken resolves the bearer token through the tokens table. Only the
-// hash is ever compared, so issuing real tokens later is a matter of rows.
+// verifyAgentToken resolves the access token to a row of the tokens table
+// through its grant. Only hashes are ever compared.
 func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
-	t, ok, err := a.DB.GetTokenByHash(ctx, hashToken(token))
+	hash := hashToken(token)
+	t, expires, ok, err := a.DB.GetTokenByAccessHash(ctx, hash)
 	if err != nil {
 		slog.Error("Agent token lookup failed", "err", err)
 		return nil, fmt.Errorf("token lookup: %w", err)
@@ -89,7 +90,8 @@ func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Reques
 			"disabled", t.Disabled, "remote", remoteAddr(r))
 		return nil, fmt.Errorf("%w: unknown or disabled token", auth.ErrInvalidToken)
 	}
-	return &auth.TokenInfo{UserID: t.ID, Extra: map[string]any{"token": t}}, nil
+	// The middleware enforces the expiration.
+	return &auth.TokenInfo{UserID: t.ID, Expiration: expires, Extra: map[string]any{"token": t}}, nil
 }
 
 func tokenFrom(req *mcp.CallToolRequest) (internal.MCPToken, error) {
@@ -107,8 +109,9 @@ func (a *App) mcpHandler() http.Handler {
 		// Scaleway's envoy sidecar reaches us over loopback with the public Host,
 		// which trips the SDK's DNS-rebinding check. Bearer auth makes it moot.
 		&mcp.StreamableHTTPOptions{Stateless: true, Logger: slog.Default(), DisableLocalhostProtection: true})
-	return auth.RequireBearerToken(a.verifyAgentToken,
-		&auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+	return auth.RequireBearerToken(a.verifyAgentToken, &auth.RequireBearerTokenOptions{
+		ResourceMetadataURL: a.resourceMetadataURL(),
+	})(h)
 }
 
 type ListConfigsInput struct{}
@@ -213,9 +216,15 @@ func keepaliveSchema() *jsonschema.Schema {
 	return s
 }
 
-func (a *App) findConfig(name string) (internal.MCPMachineConfig, bool) {
-	for _, c := range a.Config.MachineConfigs {
-		if c.Name == name {
+func (a *App) userConfig(tok internal.MCPToken) internal.MCPUserConfig {
+	return internal.MCPUserConfigFor(a.Config.UserConfigs, tok.GitHubID)
+}
+
+// findConfig hides the boards the token has no grant for behind the same
+// miss as unknown names.
+func findConfig(uc internal.MCPUserConfig, name string) (internal.MCPMachineConfig, bool) {
+	for _, b := range uc.Boards {
+		if c := internal.MCPMachineConfigFor(b); c.Name == name {
 			return c, true
 		}
 	}
@@ -223,17 +232,19 @@ func (a *App) findConfig(name string) (internal.MCPMachineConfig, bool) {
 }
 
 func (a *App) listConfigs(ctx context.Context, req *mcp.CallToolRequest, _ ListConfigsInput) (ListConfigsOutput, error) {
-	if _, err := tokenFrom(req); err != nil {
+	tok, err := tokenFrom(req)
+	if err != nil {
 		return ListConfigsOutput{}, err
 	}
 	out := ListConfigsOutput{Configs: []ConfigInfo{}}
-	for _, c := range a.Config.MachineConfigs {
+	for _, b := range a.userConfig(tok).Boards {
+		c := internal.MCPMachineConfigFor(b)
 		capacity, err := a.Kube.AvailableSlots(ctx, c.Selector)
 		if err != nil {
 			return ListConfigsOutput{}, err
 		}
 		out.Configs = append(out.Configs, ConfigInfo{
-			Name: c.Name, Description: c.Description, Free: max(capacity.Available, 0), Total: capacity.Total,
+			Name: c.Name, Description: c.Name, Free: max(capacity.Available, 0), Total: capacity.Total,
 		})
 	}
 	return out, nil

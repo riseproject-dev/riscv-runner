@@ -24,6 +24,7 @@ type App struct {
 	Config Config
 	DB     internal.MCPDB
 	Kube   internal.KubeClient
+	Login  IdentityProvider
 	Now    func() time.Time
 
 	ReadyWait     time.Duration
@@ -38,11 +39,12 @@ type App struct {
 	reaperFailures  int
 }
 
-func NewApp(cfg Config, db internal.MCPDB, kube internal.KubeClient) *App {
+func NewApp(cfg Config, db internal.MCPDB, kube internal.KubeClient, login IdentityProvider) *App {
 	return &App{
 		Config:        cfg,
 		DB:            db,
 		Kube:          kube,
+		Login:         login,
 		Now:           func() time.Time { return time.Now().UTC() },
 		ReadyWait:     90 * time.Second,
 		ReadyPoll:     time.Second,
@@ -74,7 +76,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	app := NewApp(cfg, db, k)
+	app := NewApp(cfg, db, k, NewGitHubLogin(cfg.GitHubClientID, cfg.GitHubClientSecret))
 	// No WriteTimeout: allocate holds its response for up to 90 s.
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("0.0.0.0:%d", internal.HTTPPort),
@@ -97,12 +99,13 @@ func main() {
 
 	go app.runReaper(ctx)
 
-	configs := make([]string, 0, len(cfg.MachineConfigs))
-	for _, c := range cfg.MachineConfigs {
+	var configs []string
+	for _, c := range cfg.MachineConfigs() {
 		configs = append(configs, c.Name)
 	}
 	slog.Info("Starting server", "addr", srv.Addr, "stage", cfg.Stage(), "public_url", cfg.PublicURL,
-		"key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(), "jb_host_keys", len(cfg.JBHostKeys),
+		"key_type", cfg.KeyType, "jb_addr", cfg.JBAddr(),
+		"jb_host_keys", len(cfg.JBHostKeys),
 		"image", cfg.RunnerImage, "schema", internal.MCPSchema(cfg.PostgresSchema),
 		"namespace", k.Namespace, "configs", configs, "log_level", cfg.LogLevel)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

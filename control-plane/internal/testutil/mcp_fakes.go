@@ -3,7 +3,10 @@
 package testutil
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,16 +17,25 @@ import (
 type FakeMCPDB struct {
 	mu sync.Mutex
 
-	TokensByHash map[string]internal.MCPToken
-	Machines     map[string]internal.MCPMachine
+	// TokensByGitHubID are the users who signed in, or were set up before.
+	TokensByGitHubID map[int64]internal.MCPToken
+	Machines         map[string]internal.MCPMachine
+	OAuthClients     map[string]internal.MCPOAuthClient
+	// OAuthRequests and OAuthCodes are keyed by state hash.
+	OAuthRequests map[string]internal.MCPOAuthRequest
+	OAuthCodes    map[string][]byte
+	OAuthGrants   []internal.MCPOAuthGrant
 
 	OnInsertMachine func(internal.MCPMachine) error
 }
 
 func NewFakeMCPDB() *FakeMCPDB {
 	return &FakeMCPDB{
-		TokensByHash: map[string]internal.MCPToken{},
-		Machines:     map[string]internal.MCPMachine{},
+		TokensByGitHubID: map[int64]internal.MCPToken{},
+		Machines:         map[string]internal.MCPMachine{},
+		OAuthClients:     map[string]internal.MCPOAuthClient{},
+		OAuthRequests:    map[string]internal.MCPOAuthRequest{},
+		OAuthCodes:       map[string][]byte{},
 	}
 }
 
@@ -41,11 +53,171 @@ func (f *FakeMCPDB) PutMachine(m internal.MCPMachine) {
 	f.Machines[m.PodName] = m
 }
 
-func (f *FakeMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (internal.MCPToken, bool, error) {
+func (f *FakeMCPDB) tokenLocked(id string) (internal.MCPToken, bool) {
+	for _, t := range f.TokensByGitHubID {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return internal.MCPToken{}, false
+}
+
+func (f *FakeMCPDB) EnsureGitHubToken(ctx context.Context, githubID int64, login string) (internal.MCPToken, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	t, ok := f.TokensByHash[string(hash)]
-	return t, ok, nil
+	t, ok := f.TokensByGitHubID[githubID]
+	if !ok {
+		t.ID = fmt.Sprintf("gh-%d", githubID)
+	}
+	t.Description, t.GitHubID = "GitHub user "+login, githubID
+	f.TokensByGitHubID[githubID] = t
+	return t, nil
+}
+
+func (f *FakeMCPDB) GetTokenByAccessHash(ctx context.Context, hash []byte) (internal.MCPToken, time.Time, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, g := range f.OAuthGrants {
+		if bytes.Equal(g.AccessHash, hash) {
+			for id, t := range f.TokensByGitHubID {
+				if t.ID == g.TokenID {
+					t.GitHubID = id
+					return t, g.AccessExpiresAt, true, nil
+				}
+			}
+		}
+	}
+	return internal.MCPToken{}, time.Time{}, false, nil
+}
+
+func (f *FakeMCPDB) InsertOAuthClient(ctx context.Context, c internal.MCPOAuthClient) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.OAuthClients[c.ID] = c
+	return nil
+}
+
+func (f *FakeMCPDB) GetOAuthClient(ctx context.Context, id string) (internal.MCPOAuthClient, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.OAuthClients[id]
+	return c, ok, nil
+}
+
+func (f *FakeMCPDB) InsertOAuthRequest(ctx context.Context, r internal.MCPOAuthRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.OAuthRequests[string(r.StateHash)] = r
+	return nil
+}
+
+func (f *FakeMCPDB) GetOAuthRequest(ctx context.Context, stateHash []byte, now time.Time) (internal.MCPOAuthRequest, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.OAuthRequests[string(stateHash)]
+	if !ok || f.OAuthCodes[string(stateHash)] != nil || !r.ExpiresAt.After(now) {
+		return internal.MCPOAuthRequest{}, false, nil
+	}
+	return r, true, nil
+}
+
+func (f *FakeMCPDB) SetOAuthRequestUser(ctx context.Context, stateHash []byte, tokenID, githubLogin string, now time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.OAuthRequests[string(stateHash)]
+	if !ok || r.TokenID != "" || !r.ExpiresAt.After(now) {
+		return false, nil
+	}
+	r.TokenID, r.GitHubLogin = tokenID, githubLogin
+	f.OAuthRequests[string(stateHash)] = r
+	return true, nil
+}
+
+func (f *FakeMCPDB) SetOAuthRequestCode(ctx context.Context, stateHash, codeHash []byte, expiresAt, now time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.OAuthRequests[string(stateHash)]
+	if !ok || r.TokenID == "" || f.OAuthCodes[string(stateHash)] != nil || !r.ExpiresAt.After(now) {
+		return false, nil
+	}
+	r.ExpiresAt = expiresAt
+	f.OAuthRequests[string(stateHash)] = r
+	f.OAuthCodes[string(stateHash)] = codeHash
+	return true, nil
+}
+
+func (f *FakeMCPDB) DeleteOAuthRequest(ctx context.Context, stateHash []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.OAuthRequests, string(stateHash))
+	delete(f.OAuthCodes, string(stateHash))
+	return nil
+}
+
+func (f *FakeMCPDB) TakeOAuthRequestByCode(ctx context.Context, codeHash []byte, now time.Time) (internal.MCPOAuthRequest, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for state, h := range f.OAuthCodes {
+		if !bytes.Equal(h, codeHash) {
+			continue
+		}
+		r := f.OAuthRequests[state]
+		delete(f.OAuthRequests, state)
+		delete(f.OAuthCodes, state)
+		return r, r.ExpiresAt.After(now), nil
+	}
+	return internal.MCPOAuthRequest{}, false, nil
+}
+
+func (f *FakeMCPDB) InsertOAuthGrant(ctx context.Context, g internal.MCPOAuthGrant, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if t, ok := f.tokenLocked(g.TokenID); !ok || t.Disabled {
+		return fmt.Errorf("token %q not found or disabled", g.TokenID)
+	}
+	f.OAuthGrants = append(f.OAuthGrants, g)
+	return nil
+}
+
+func (f *FakeMCPDB) RotateOAuthGrant(ctx context.Context, refreshHash []byte, g internal.MCPOAuthGrant, now time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, cur := range f.OAuthGrants {
+		if !bytes.Equal(cur.RefreshHash, refreshHash) || cur.ClientID != g.ClientID || !cur.RefreshExpiresAt.After(now) {
+			continue
+		}
+		if t, ok := f.tokenLocked(cur.TokenID); !ok || t.Disabled {
+			return false, nil
+		}
+		g.TokenID = cur.TokenID
+		f.OAuthGrants[i] = g
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *FakeMCPDB) PruneOAuth(ctx context.Context, now, clientsBefore time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for state, r := range f.OAuthRequests {
+		if !r.ExpiresAt.After(now) {
+			delete(f.OAuthRequests, state)
+			delete(f.OAuthCodes, state)
+		}
+	}
+	f.OAuthGrants = slices.DeleteFunc(f.OAuthGrants, func(g internal.MCPOAuthGrant) bool {
+		return !g.RefreshExpiresAt.After(now)
+	})
+	for id, c := range f.OAuthClients {
+		used := slices.ContainsFunc(f.OAuthGrants, func(g internal.MCPOAuthGrant) bool { return g.ClientID == id })
+		for _, r := range f.OAuthRequests {
+			used = used || r.ClientID == id
+		}
+		if !used && c.CreatedAt.Before(clientsBefore) {
+			delete(f.OAuthClients, id)
+		}
+	}
+	return nil
 }
 
 func (f *FakeMCPDB) countActiveLocked(tokenID string) int {
@@ -64,7 +236,7 @@ func (f *FakeMCPDB) CountActiveMachines(ctx context.Context, tokenID string) (in
 	return f.countActiveLocked(tokenID), nil
 }
 
-func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine) error {
+func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine, maxMachines int) error {
 	if f.OnInsertMachine != nil {
 		if err := f.OnInsertMachine(m); err != nil {
 			return err
@@ -72,14 +244,7 @@ func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine) er
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var tok *internal.MCPToken
-	for _, t := range f.TokensByHash {
-		if t.ID == m.TokenID {
-			tok = &t
-			break
-		}
-	}
-	if tok != nil && f.countActiveLocked(m.TokenID) >= tok.MaxMachines {
+	if f.countActiveLocked(m.TokenID) >= maxMachines {
 		return internal.ErrMCPQuotaExceeded
 	}
 	if _, dup := f.Machines[m.PodName]; dup {

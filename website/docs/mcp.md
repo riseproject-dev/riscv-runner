@@ -11,8 +11,8 @@ Each machine is a fresh container on physical RISC-V hardware, with the same Ubu
 
 ## Requirements
 
-- **An access token.** Access is not self-service. Request a token from the [RISE project team](https://github.com/riseproject-dev/riscv-runner/issues).
-- **An MCP client** that supports remote servers over HTTP, such as Claude Code.
+- **A GitHub account.** Users sign in with GitHub. The service only reads the account's ID and login.
+- **An MCP client** that supports remote servers over HTTP and OAuth sign-in, such as Claude Code.
 - **An OpenSSH client** on the computer the agent runs on.
 
 ## Add the server
@@ -27,8 +27,7 @@ With Claude Code:
 
 ```sh
 claude mcp add --transport http rise-riscv-runner \
-  https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp \
-  --header "Authorization: Bearer <token>"
+  https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp
 ```
 
 For clients configured through a JSON file:
@@ -38,16 +37,13 @@ For clients configured through a JSON file:
   "mcpServers": {
     "rise-riscv-runner": {
       "type": "http",
-      "url": "https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp",
-      "headers": {
-        "Authorization": "Bearer <token>"
-      }
+      "url": "https://riseriscvrunnerappqdvknz9s-mcp.functions.fnc.fr-par.scw.cloud/mcp"
     }
   }
 }
 ```
 
-Anyone who holds the token can allocate machines. Keep it out of files that are committed to a repository.
+Then sign in from the client. In Claude Code, run `/mcp`, select the server and choose to authenticate. The browser opens GitHub, then a page of the service that asks to confirm which agent gets access. The client stores the resulting token and renews it; signing in again is needed after 30 days without use.
 
 ## Tools
 
@@ -58,9 +54,9 @@ Anyone who holds the token can allocate machines. Keep it out of files that are 
 | `status` | Shows a machine and renews its lease by 15 minutes |
 | `keepalive` | Renews the lease to between 15 and 60 minutes from now. Never shortens it |
 | `release` | Releases a machine. Its SSH key stops working and the machine is deleted |
-| `list_machines` | Lists the machines currently allocated with this token |
+| `list_machines` | Lists the machines currently allocated by the user |
 
-The only machine type currently offered is `scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC).
+The machine type offered to every user is `scaleway/scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC). Other boards are granted per user: request one from the [RISE project team](https://github.com/riseproject-dev/riscv-runner/issues).
 
 ## Use a machine
 
@@ -83,8 +79,8 @@ The login user is `runner`. If `allocate` returns while the machine is still `pr
 ## Leases and limits
 
 - **Lease.** A machine is reclaimed when its `lease_deadline` passes. A `status` or `keepalive` call renews the lease, and so does SSH traffic. A machine with no renewal is reclaimed after 15 minutes.
-- **Maximum lifetime.** No renewal goes past the machine's `hard_deadline`. The maximum lifetime is set per token.
-- **Concurrent machines.** Each token has a limit on the number of machines allocated at the same time.
+- **Maximum lifetime.** No renewal goes past the machine's `hard_deadline`. The maximum lifetime is four hours, unless the user was granted more.
+- **Concurrent machines.** A user holds one machine at a time, unless granted more.
 - **Nothing persists.** A released or reclaimed machine is deleted with everything on it. Copy results off the machine before that.
 
 Call `release` when the work is done, so the hardware returns to the pool.

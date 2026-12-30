@@ -107,6 +107,91 @@ python3 scripts/trace_installation.py --job-id 56781234
 
 The CLI renders a chronological table with rule-based diagnosis hints. Common diagnoses are tabulated in [Installation Event Log § State reconstruction](../architecture/installation-events#state-reconstruction).
 
+## MCP users
+
+A person uses the MCP allocation service by signing in with GitHub from their agent:
+
+```sh
+claude mcp add --transport http rise-riscv <MCP_PUBLIC_URL>/mcp
+```
+
+In Claude Code, `/mcp` then **Authenticate** opens the GitHub page, followed by a consent page served by `mcp`.
+
+Any GitHub user may sign in. Who may allocate what is one table, `MCPUserConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go). Its entry without a `UserID` applies to every user: today one machine at a time, four hours per machine, on `scaleway/scaleway-em-rv1`. Every other entry grants more to one GitHub user.
+
+**Grant a user more.** Users are named by their numeric GitHub ID, which survives a rename of the account:
+
+```sh
+gh api users/<login> --jq .id
+```
+
+Add the ID next to the others in [`internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go), then an entry for the user above the one of every user:
+
+```go
+{
+    UserID:      OctocatUserID,
+    MaxMachines: 5,
+    MaxLifetime: 24 * time.Hour,
+    Boards: []NodeSelector{
+        {Board: BoardSpacemitK3, Provider: ProviderRISE},
+    },
+},
+```
+
+- `MaxMachines` is how many machines the user may hold at once, and `MaxLifetime` how long one machine may live. A field left out keeps the value of every user.
+- `Boards` come on top of those of every user. Each is the node selector of the machines, and is offered to the user as `provider/board`.
+- A user has at most one entry.
+
+Merge and deploy. The grant reaches the user's agent at its next request after the deploy, without signing in again. Removing the entry takes the grant back: machines the user already holds keep running until their lease ends.
+
+**Offer a new board.** List its selector in the `Boards` of the users who get it, or of every user. `list_configs` names it `provider/board`.
+
+**Block a user.** This is the one change made in the database, so that it takes effect at the user's next request, without a deploy. Each stage keeps a row per user who signed in, in the `tokens` table of `mcp-prod` or `mcp-staging` (see [MCP schemas](../architecture/database#mcp-schemas)). Open a database session as in [Inspecting database state](#inspecting-database-state), then disable the row. Every agent of the user is refused, and so is signing in again. Do not delete the row: the next sign-in would create a fresh one.
+
+```sql
+UPDATE "mcp-prod".tokens SET disabled = true WHERE github_id = <id>;
+```
+
+It answers `UPDATE 0` for a user who never signed in. To block one ahead of time, create the row:
+
+```sql
+INSERT INTO "mcp-prod".tokens (id, github_id, description, disabled)
+VALUES ('gh-<id>', <id>, 'GitHub user <login>', true);
+```
+
+Machines the user already holds keep running until their lease ends. To end them now, see step 5 of [MCP sign-in tokens](secrets#mcp-sign-in-tokens).
+
+**See who is signed in.**
+
+```sql
+SELECT t.id, t.description, c.name AS agent, g.created_at, g.refresh_expires_at
+FROM "mcp-prod".oauth_grants g
+JOIN "mcp-prod".tokens t ON t.id = g.token_id
+JOIN "mcp-prod".oauth_clients c ON c.id = g.client_id
+ORDER BY g.created_at;
+```
+
+**A user cannot sign in.** The `mcp` logs say why:
+
+| Log message | Meaning |
+|---|---|
+| `OAuth sign-in refused` | The user's row is disabled |
+| `GitHub sign-in failed` | GitHub refused the code or the client secret. If it happens for every user, check the client secret (see [MCP sign-in client secret](secrets#mcp-sign-in-client-secret)) and the callback URL below |
+| no line at all, and GitHub shows "The redirect_uri is not associated with this application" | `<MCP_PUBLIC_URL>/oauth/github/callback` is missing from the **Callback URL** list of [the MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) |
+| no line at all, and the agent reports that it cannot find how to sign in | `MCP_PUBLIC_URL` is not the URL the user added to the agent |
+| the agent reports `invalid_redirect_uri` when registering | The agent's callback is neither on loopback nor in `oauthRedirectURIs` ([`cmd/mcp/oauth.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/mcp/oauth.go)) |
+
+**A user does not see a config.** `list_configs` only returns the boards of every user and those of the user's own entry. An `allocate` of any other answers `unknown_config`. Check the `UserID` of the entry against the `token_id` of the user's `OAuth consent given` log lines, which is `gh-` followed by their ID, and check that the grant has been deployed to that stage.
+
+## Changing the public URL of the MCP service
+
+The URL users add to their agent is `MCP_PUBLIC_URL` followed by `/mcp`. The sign-in metadata is built from that variable, and agents refuse metadata that names another URL than the one they connected to. To move the service to a new URL:
+
+1. In [the MCP sign-in App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp), add `<new URL>/oauth/github/callback` to the **Callback URL** list. Keep the old one for now.
+2. Set the `MCP_PUBLIC_URL` variable of the environment to the new URL, without a trailing `/mcp`, then deploy `deploy-control-plane.yml`.
+3. Tell users to remove the server from their agent, add it again with the new URL, and sign in. Sessions opened on the old URL stop being usable from the agent's side.
+4. Remove the old callback URL from the App.
+
 ## Changing secrets
 
 The inventory of secrets and the step-by-step procedure to change them are on the [Secrets](secrets) page.

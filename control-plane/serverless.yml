@@ -39,6 +39,7 @@ custom:
     ghapp-personal-private-key: "8d918f43-78e0-4aca-a1dd-2b566257bd5e" # rise-riscv-runner-ghapp-personal-private-key
     postgres-url: "8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a" # rise-riscv-runner-postgres-url
     trace-api-secret: "892d2e8c-8e73-4d55-abdd-df4f87198c01" # rise-riscv-runner-trace-api-secret
+    mcp-github-client-secret: "b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c" # rise-riscv-runner-mcp-github-client-secret
   # containers
   containers:
     ghfe:
@@ -116,6 +117,8 @@ custom:
         MCP_JB_ADDR: ${env:MCP_JB_ADDR}
         MCP_PUBLIC_URL: ${env:MCP_PUBLIC_URL}
         MCP_SSH_KEY_TYPE: "rsa-4096"
+        MCP_GITHUB_CLIENT_ID: ${env:MCP_GITHUB_CLIENT_ID}
+        MCP_GITHUB_CLIENT_SECRET_SECRET_ID: ${self:custom.secret-ids.mcp-github-client-secret}
       healthCheck:
         type: http
         httpPath: /health

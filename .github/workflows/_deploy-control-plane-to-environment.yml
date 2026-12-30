@@ -91,6 +91,7 @@ jobs:
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
+          MCP_GITHUB_CLIENT_ID: ${{ vars.MCP_GITHUB_CLIENT_ID }}
 
       - name: Health check
         working-directory: control-plane

@@ -213,7 +213,7 @@ func (a *App) logFleetStatus(ctx context.Context, machines, pods int) {
 		"lookups", a.counters.lookups.Swap(0), "lookups_denied", a.counters.lookupsDenied.Swap(0),
 		"pulses", a.counters.pulses.Swap(0),
 	}
-	for _, c := range a.Config.MachineConfigs {
+	for _, c := range a.Config.MachineConfigs() {
 		capacity, err := a.Kube.AvailableSlots(ctx, c.Selector)
 		if err != nil {
 			slog.Warn("Capacity check failed", "config", c.Name, "err", err)

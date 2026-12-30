@@ -38,6 +38,7 @@ Read by the services at startup:
 | PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp` | Scaleway Managed Database |
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
+| MCP sign-in client secret | `rise-riscv-runner-mcp-github-client-secret` (`b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c`) | `mcp` | GitHub (the MCP sign-in App) |
 | Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
@@ -54,7 +55,7 @@ Outside both:
 |---|---|---|
 | Jumpbox SSH host key | Secret Manager `rise-riscv-runner-jumpbox-host-keys` (`16c1de7a-eaa6-4384-a27d-e320a8e69890`); its public half is the `MCP_JB_HOST_KEYS` variable of the `staging` and `prod` environments | the jumpbox VM; MCP pods pin the public half |
 | Jumpbox Scaleway API key (IAM application `rise-riscv-runner-jumpbox`) | user-data `scw-secret-key` of the `riscv-runner-jumpbox` VM | the jumpbox VM, to read its secrets |
-| MCP agent tokens | Secret Manager `rise-riscv-runner-mcp-staging-agent-token` (`7dc69ac0-6e10-41ae-832d-d64e14c617be`) and `rise-riscv-runner-mcp-prod-agent-token` (`78db1d44-c777-4c7f-9b58-bd741134abd8`); their SHA-256 in the `tokens` table of `mcp-staging` and `mcp-prod` | MCP agents |
+| MCP sign-in tokens | held by each user's agent; their SHA-256 in the `oauth_grants` table of `mcp-staging` and `mcp-prod` | MCP agents of users who signed in with GitHub |
 
 The CI application (and so every container) and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
 
@@ -360,7 +361,7 @@ The old certificates stay valid until they expire (one year after they were issu
 
 ## GitHub Apps
 
-There are two Apps: [the org App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners) and [the personal App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal). They share one webhook secret and each has its own private key.
+There are three Apps. [The org App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners) and [the personal App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-personal) run the CI service: they share one webhook secret and each has its own private key. [The MCP sign-in App](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp) only identifies the users of `mcp`: it has a client secret, no private key, no webhook and no permission.
 
 ### Webhook secret
 
@@ -488,6 +489,55 @@ GitHub accepts every key listed on an App, so the old and the new key both work 
 
 Installation tokens the services obtained with an old key stay valid for up to one hour.
 
+### MCP sign-in client secret
+
+`mcp` sends it to GitHub when a user signs in, to prove that the request comes from the MCP sign-in App. Whoever holds it, together with the public client ID, can pose as the App towards GitHub. It gives no access to `mcp` and none to a user's GitHub account. GitHub accepts every client secret listed on the App, so the old and the new one both work until the old one is deleted. GitHub has no API for client secrets: they are created and deleted in the browser.
+
+Users who are already signed in are not affected: their agents hold tokens issued by `mcp`, which do not depend on this secret. To end those sessions, see [MCP sign-in tokens](#mcp-sign-in-tokens).
+
+1. Open [the MCP sign-in App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp). Under **Client secrets**, click **Generate a new client secret**. GitHub shows it once. Copy it.
+2. Save it to a file. Run this, paste the secret, then press Enter. Nothing is shown while pasting:
+
+   ```bash
+   read -rs SECRET && printf '%s' "$SECRET" > mcp-client-secret.new && unset SECRET
+   ```
+
+   Then copy something else, so the secret leaves the clipboard.
+
+3. Check the file. It must print `40`, or `41` with some terminals that add a newline:
+
+   ```bash
+   wc -c < mcp-client-secret.new
+   ```
+
+4. Store it:
+
+   ```bash
+   scw secret version create b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c data=@mcp-client-secret.new region=fr-par
+   ```
+
+5. [Deploy](#deploy). `mcp` now signs users in with the new secret:
+
+   ```bash
+   gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
+   ```
+
+6. Check that signing in works with the new secret. In Claude Code, run `/mcp`, select the prod server, choose **Clear authentication**, then **Authenticate**, and go through the GitHub page and the consent page. The server must end up `connected`. If GitHub or `mcp` shows an error instead, **stop**: the old secret still works, so users are not affected. Look for `GitHub sign-in failed` in the `mcp` logs.
+7. Back in [the MCP sign-in App settings](https://github.com/organizations/riseproject-dev/settings/apps/rise-risc-v-runners-mcp), under **Client secrets**, each secret shows its last characters and when it was last used. Keep the one whose last characters match `tail -c 8 mcp-client-secret.new`, and click **Delete** on every other client secret.
+8. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
+
+   ```bash
+   scw secret version list b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c region=fr-par
+   ```
+
+   ```bash
+   scw secret version delete b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c revision=<number> region=fr-par
+   ```
+
+The client ID is not a secret. It is the `MCP_GITHUB_CLIENT_ID` variable of the `staging` and `prod` environments, and it changes only if the App is created again.
+
+If the App is ever created again, these are its settings: no permission, no webhook, no private key, "Request user authorization (OAuth) during installation" and "Enable Device Flow" off, installable on any account, and one **Callback URL** per stage, `<MCP_PUBLIC_URL>/oauth/github/callback`. Nobody installs it. Then set `MCP_GITHUB_CLIENT_ID` to its client ID, store a client secret as above, and deploy.
+
 ## Trace secret
 
 Bearer token of the `/trace/*` endpoints of `ghfe`. Operators read it from Secret Manager each time they need it, so nothing else has to be switched.
@@ -578,15 +628,7 @@ The jumpbox reads every enabled version of the secret, oldest first. It serves t
    gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
    ```
 
-5. Wait until every machine allocated before the deploy of step 4 has ended. No machine outlives the `max_lifetime` of its token, so wait for the longest one, counted from the end of that deploy. At a `psql` prompt ([Inspecting database state](runbooks#inspecting-database-state)):
-
-   ```sql
-   SELECT max(max_lifetime) FROM "mcp-prod".tokens;
-   ```
-
-   ```sql
-   SELECT max(max_lifetime) FROM "mcp-staging".tokens;
-   ```
+5. Wait until every machine allocated before the deploy of step 4 has ended. No machine outlives the `MaxLifetime` of its token, so wait for the longest one in `MCPUserConfigs` ([`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go)), counted from the end of that deploy.
 
    If the key leaked, do not wait. **The machines allocated before step 4 then lose their tunnel for good** in step 6: their users must allocate new ones.
 
@@ -736,29 +778,13 @@ The key in `SCW_SECRET_KEY`. The deploy runs with it and gives it to the contain
    scw secret version delete 8e2b3847-2788-4d2d-9c63-7435f09e2249 revision=<number> region=fr-par
    ```
 
-## MCP agent tokens
+## MCP sign-in tokens
 
-An agent's token is a row of the `tokens` table, which holds its SHA-256. The change adds a row for the new token, with the same limits, then disables the old row. `mcp` reads the table at each request, so no deploy is needed.
+A user who signs in with GitHub gets an access token (valid one hour) and a refresh token (valid 30 days, replaced at each use), both issued by `mcp`. They live on the user's machine, in the agent's credential store, and `mcp` keeps their SHA-256 in the `oauth_grants` table. There is nothing to rotate: a leaked token is revoked by deleting its row, and the agent then asks the user to sign in again. `mcp` reads the table at each request, so no deploy is needed.
 
-The steps are written for staging. For prod, use `prod` in the file names, the secret `78db1d44-c777-4c7f-9b58-bd741134abd8` and the schema `"mcp-prod"`. If the [PostgreSQL](#postgresql) user is changed too, do this section first.
+The statements are written for prod. For staging, use the schema `"mcp-staging"`.
 
-1. Save the current token and generate the new one:
-
-   ```bash
-   scw secret version access 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=latest_enabled raw=true region=fr-par > agent-token-staging.old
-   ```
-
-   ```bash
-   openssl rand -hex 32 | tr -d '\n' > agent-token-staging.new
-   ```
-
-2. Print the SHA-256 of both. The first line is the old hash, the second the new hash:
-
-   ```bash
-   sha256sum agent-token-staging.old agent-token-staging.new
-   ```
-
-3. Find the prod control plane and fetch the database URL:
+1. Find the prod control plane and fetch the database URL:
 
    ```bash
    CP=$(scw instance server list zone=fr-par-2 name=riscv-runner-control-plane-0 -o json | jq -r '.[0].public_ip.address'); echo $CP
@@ -768,33 +794,41 @@ The steps are written for staging. For prod, use `prod` in the file names, the s
    scw secret version access 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=latest_enabled raw=true region=fr-par > pg-url
    ```
 
-4. Open a database session:
+2. Open a database session:
 
    ```bash
    ssh -t root@$CP "psql '$(cat pg-url)'"
    ```
 
-5. At the prompt, add the row of the new token. Replace the two hashes with those of step 2, and the date with today's. It must answer `INSERT 0 1`:
+3. If the tokens of one user leaked, find the ID of the user's row. It is `gh-` followed by the numeric GitHub ID, and the `OAuth tokens issued` log lines carry it as `token_id` next to the GitHub login:
 
    ```sql
-   INSERT INTO "mcp-staging".tokens (id, token_hash, description, max_machines, max_lifetime)
-   SELECT 'agent-20270131', decode('<new hash>', 'hex'), description, max_machines, max_lifetime
-   FROM "mcp-staging".tokens WHERE token_hash = decode('<old hash>', 'hex');
+   SELECT id, description, disabled FROM "mcp-prod".tokens WHERE github_id IS NOT NULL;
    ```
 
-   Keep the session open.
-
-6. In a second terminal, in the same folder, store the new token:
-
-   ```bash
-   scw secret version create 7dc69ac0-6e10-41ae-832d-d64e14c617be data=@agent-token-staging.new region=fr-par
-   ```
-
-7. Give the new token to the agents that use it. Each one reads it from Secret Manager (`rise-riscv-runner-mcp-staging-agent-token`).
-8. Back in the database session, disable the old token. It must answer `UPDATE 1`:
+   Then end every session of that user. It answers `DELETE` followed by the number of sessions:
 
    ```sql
-   UPDATE "mcp-staging".tokens SET disabled = true WHERE token_hash = decode('<old hash>', 'hex');
+   DELETE FROM "mcp-prod".oauth_grants WHERE token_id = '<id>';
+   ```
+
+4. If the extent of the leak is unknown (a copy of the database does not count: it holds hashes only), end every session of every user instead:
+
+   ```sql
+   DELETE FROM "mcp-prod".oauth_grants;
+   ```
+
+5. Check that nothing a leaked token started is still running. Each row is a machine that is still reachable over SSH with a key the leaked token obtained:
+
+   ```sql
+   SELECT pod_name, token_id, created_at FROM "mcp-prod".machines WHERE status IN ('provisioning', 'ready');
+   ```
+
+   To end one, mark it finished. The jumpbox refuses its keys at once and the reaper deletes its pod within a minute:
+
+   ```sql
+   UPDATE "mcp-prod".machines SET status = 'finished', finish_reason = 'released', finished_at = now()
+   WHERE pod_name = '<pod_name>' AND status IN ('provisioning', 'ready');
    ```
 
    Then leave the session:
@@ -803,15 +837,7 @@ The steps are written for staging. For prod, use `prod` in the file names, the s
    \q
    ```
 
-9. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
-
-   ```bash
-   scw secret version list 7dc69ac0-6e10-41ae-832d-d64e14c617be region=fr-par
-   ```
-
-   ```bash
-   scw secret version delete 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=<number> region=fr-par
-   ```
+Deleting sessions does not stop anyone from signing in again, the holder of a leaked token excepted: signing in takes the user's GitHub account. To keep a user out, see [MCP users](runbooks#mcp-users).
 
 ## If a deploy fails
 

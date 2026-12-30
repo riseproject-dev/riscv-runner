@@ -62,7 +62,7 @@ func TestLogs_Lifecycle(t *testing.T) {
 	cs := e.client(t, placeholderToken, nil)
 
 	var out AllocateOutput
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, &out); code != "" {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, &out); code != "" {
 		t.Fatalf("allocate: %s", code)
 	}
 	spec, _ := e.kube.ProvisionedMCPRunner(out.MachineID)
@@ -88,13 +88,13 @@ func TestLogs_Lifecycle(t *testing.T) {
 		`msg="Machine pod created"`,
 		`msg="Machine ready"`,
 		`msg="Machine allocated"`,
-		`msg="Tool call" tool=allocate token_id=placeholder config=scaleway-em-rv1`,
+		`msg="Tool call" tool=allocate token_id=placeholder config=scaleway/scaleway-em-rv1`,
 		`msg="Tool call" tool=keepalive token_id=placeholder machine_id=`+out.MachineID+` minutes=30`,
 		`msg="Tool call refused" tool=allocate token_id=placeholder config=nope`,
 		"code=unknown_config",
 		`msg="Machine finished"`,
 		"reason=released",
-		`msg="Fleet status" machines=0 pods=0 lookups=0 lookups_denied=0 pulses=1 scaleway-em-rv1.free=4 scaleway-em-rv1.total=4`,
+		`msg="Fleet status" machines=0 pods=0 lookups=0 lookups_denied=0 pulses=1 scaleway/scaleway-em-rv1.free=4 scaleway/scaleway-em-rv1.total=4`,
 	)
 	for name, secret := range map[string]string{
 		"agent token": placeholderToken,

@@ -30,7 +30,10 @@ const (
 	otherToken       = "riscv_runner_agent_other"
 )
 
-var testSel = internal.NodeSelector{Board: internal.BoardScalewayEMRV1, Provider: internal.ProviderScaleway}
+var (
+	testSel   = internal.NodeSelector{Board: internal.BoardScalewayEMRV1, Provider: internal.ProviderScaleway}
+	testK3Sel = internal.NodeSelector{Board: internal.BoardSpacemitK3, Provider: internal.ProviderRISE}
+)
 
 type testEnv struct {
 	app  *App
@@ -62,32 +65,42 @@ func testHostKey(t *testing.T) string {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	db := testutil.NewFakeMCPDB()
-	db.TokensByHash[string(hashToken(placeholderToken))] = internal.MCPToken{
-		ID: "placeholder", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
-	}
-	db.TokensByHash[string(hashToken(otherToken))] = internal.MCPToken{
-		ID: "other", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
-	}
-	db.TokensByHash[string(hashToken("disabled"))] = internal.MCPToken{
-		ID: "disabled", MaxMachines: 2, MaxLifetime: 8 * time.Hour, Disabled: true,
+	for i, tok := range []string{placeholderToken, otherToken, "disabled"} {
+		id := int64(10 + i)
+		row := internal.MCPToken{ID: []string{"placeholder", "other", "disabled"}[i], GitHubID: id, Disabled: tok == "disabled"}
+		db.TokensByGitHubID[id] = row
+		db.OAuthGrants = append(db.OAuthGrants, internal.MCPOAuthGrant{
+			TokenID: row.ID, AccessHash: hashToken(tok), AccessExpiresAt: time.Now().Add(time.Hour),
+		})
 	}
 	kube := testutil.NewFakeKube()
 	kube.SlotsByPool[testSel.Key()] = 4
+	kube.SlotsByPool[testK3Sel.Key()] = 1
 	jbKey := testHostSigner(t)
 
 	base := internal.Config{Prod: false}
 	base.ApplyStage()
 	cfg := Config{
-		Config:         base,
-		KeyType:        "rsa-2048",
-		JBHostKeys:     []string{authorizedKey(jbKey.PublicKey())},
-		JBHost:         "jumpbox.example",
-		JBPort:         22,
-		PublicURL:      "https://as.example",
-		MachineConfigs: []internal.MCPMachineConfig{{Name: "scaleway-em-rv1", Description: "EM-RV1", Selector: testSel}},
+		Config:     base,
+		KeyType:    "rsa-2048",
+		JBHostKeys: []string{authorizedKey(jbKey.PublicKey())},
+		JBHost:     "jumpbox.example",
+		JBPort:     22,
+		PublicURL:  "https://as.example",
+		UserConfigs: []internal.MCPUserConfig{
+			{UserID: 1, MaxMachines: 3, Boards: []internal.NodeSelector{testK3Sel}},
+			{UserID: 10, Boards: []internal.NodeSelector{testK3Sel}},
+			{UserID: 11, Boards: []internal.NodeSelector{testK3Sel}},
+			{MaxMachines: 2, MaxLifetime: 8 * time.Hour, Boards: []internal.NodeSelector{testSel}},
+		},
 	}
 	cfg.RunnerImage = cfg.DefaultRunnerImage()
-	app := NewApp(cfg, db, kube)
+	app := NewApp(cfg, db, kube, fakeLogin{users: map[string]Identity{
+		"alice-code":    {ID: 1, Login: "alice"},
+		"bob-code":      {ID: 2, Login: "bob"},
+		"disabled-code": {ID: 3, Login: "gone"},
+	}})
+	db.TokensByGitHubID[3] = internal.MCPToken{ID: "gh-3", Disabled: true}
 	app.ReadyWait = 2 * time.Second
 	app.ReadyPoll = 10 * time.Millisecond
 	app.ProgressEvery = 50 * time.Millisecond
@@ -232,7 +245,9 @@ func TestMCP_ListConfigs(t *testing.T) {
 	if code := call(t, cs, "list_configs", map[string]any{}, &out); code != "" {
 		t.Fatalf("code %s", code)
 	}
-	if len(out.Configs) != 1 || out.Configs[0].Name != "scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 {
+	// The token has a grant for the restricted config.
+	if len(out.Configs) != 2 || out.Configs[0].Name != "scaleway/scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 ||
+		out.Configs[1].Name != "rise/spacemit-k3" {
 		t.Errorf("configs = %+v", out.Configs)
 	}
 }
@@ -249,7 +264,7 @@ func TestMCP_AllocateLifecycle(t *testing.T) {
 		},
 	})
 
-	params := &mcp.CallToolParams{Name: "allocate", Arguments: map[string]any{"config": "scaleway-em-rv1"}}
+	params := &mcp.CallToolParams{Name: "allocate", Arguments: map[string]any{"config": "scaleway/scaleway-em-rv1"}}
 	params.SetProgressToken("p1")
 	res, err := cs.CallTool(context.Background(), params)
 	if err != nil || res.IsError {
@@ -372,7 +387,7 @@ func TestMCP_AllocateErrors(t *testing.T) {
 		t.Errorf("unknown config: %q", code)
 	}
 	e.kube.SlotsByPool[testSel.Key()] = 0
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != codeNoCapacity {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeNoCapacity {
 		t.Errorf("no capacity: %q", code)
 	}
 	if code := call(t, cs, "status", map[string]any{"machine_id": "bogus"}, nil); code != codeNotFound {
@@ -385,7 +400,7 @@ func TestMCP_AllocateTimesOutProvisioning(t *testing.T) {
 	e.app.ReadyWait = 100 * time.Millisecond
 	cs := e.client(t, placeholderToken, nil)
 	var out AllocateOutput
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, &out); code != "" {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, &out); code != "" {
 		t.Fatalf("allocate: %s", code)
 	}
 	if out.Status != "provisioning" || out.Connection == nil || out.Connection.PrivateKey == "" {
@@ -398,11 +413,11 @@ func TestMCP_Quota(t *testing.T) {
 	e.app.ReadyWait = 10 * time.Millisecond
 	cs := e.client(t, placeholderToken, nil)
 	for i := range 2 {
-		if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != "" {
+		if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != "" {
 			t.Fatalf("allocate %d: %s", i, code)
 		}
 	}
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != codeQuotaExceeded {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeQuotaExceeded {
 		t.Errorf("third allocate: %q want quota_exceeded", code)
 	}
 }
@@ -419,7 +434,7 @@ func TestMCP_NameCollisionRetries(t *testing.T) {
 		return nil
 	}
 	cs := e.client(t, placeholderToken, nil)
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != "" {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != "" {
 		t.Fatalf("allocate: %s", code)
 	}
 	if tries != 3 {
@@ -437,7 +452,7 @@ func TestMCP_AllocatePodFailedWhileProvisioning(t *testing.T) {
 		return nil
 	}
 	cs := e.client(t, placeholderToken, nil)
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != codeNoCapacity {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeNoCapacity {
 		t.Errorf("code %q want no_capacity", code)
 	}
 }
@@ -585,11 +600,13 @@ func TestRenewedLease(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	hostKey := testHostKey(t)
 	env := map[string]string{
-		"POSTGRES_URL":     "postgres://x",
-		"K8S_KUBECONFIG":   "k",
-		"MCP_JB_HOST_KEYS": hostKey + " comment\n\n# old key\n",
-		"MCP_PUBLIC_URL":   "https://as.example/",
-		"PROD":             "true",
+		"MCP_GITHUB_CLIENT_ID":     "Iv23x",
+		"MCP_GITHUB_CLIENT_SECRET": "s3cret",
+		"POSTGRES_URL":             "postgres://x",
+		"K8S_KUBECONFIG":           "k",
+		"MCP_JB_HOST_KEYS":         hostKey + " comment\n\n# old key\n",
+		"MCP_PUBLIC_URL":           "https://as.example/",
+		"PROD":                     "true",
 	}
 	cfg, err := LoadConfig(func(k string) string { return env[k] })
 	if err != nil {
@@ -615,10 +632,25 @@ func TestLoadConfig(t *testing.T) {
 	delete(env, "MCP_JB_ADDR")
 	env["PROD"] = "true"
 
+	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) == 0 {
+		t.Errorf("sign-in config = %+v", cfg)
+	}
+	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET"} {
+		bad := map[string]string{}
+		for kk, vv := range env {
+			bad[kk] = vv
+		}
+		delete(bad, k)
+		if _, err := LoadConfig(func(k string) string { return bad[k] }); err == nil {
+			t.Errorf("config without %s accepted", k)
+		}
+	}
+
 	for k, v := range map[string]string{
 		"MCP_SSH_KEY_TYPE": "dsa",
 		"MCP_JB_HOST_KEYS": "not a key",
 		"MCP_JB_ADDR":      "nohostport",
+		"MCP_PUBLIC_URL":   "http://as.example",
 	} {
 		bad := map[string]string{}
 		for kk, vv := range env {

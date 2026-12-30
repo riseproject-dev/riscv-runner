@@ -25,8 +25,22 @@ type Config struct {
 	JBPort      int
 	PublicURL   string
 	RunnerImage string
-	// MachineConfigs is what agents may allocate.
-	MachineConfigs []internal.MCPMachineConfig
+	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
+	GitHubClientID     string
+	GitHubClientSecret string
+	// OAuthRedirectURIs are the non-loopback callbacks agents may register.
+	OAuthRedirectURIs []string
+	// UserConfigs is who may allocate what.
+	UserConfigs []internal.MCPUserConfig
+}
+
+// MachineConfigs is every board of UserConfigs, whoever may allocate it.
+func (c Config) MachineConfigs() []internal.MCPMachineConfig {
+	var out []internal.MCPMachineConfig
+	for _, b := range internal.MCPBoards(c.UserConfigs) {
+		out = append(out, internal.MCPMachineConfigFor(b))
+	}
+	return out
 }
 
 // JBAddr is the jumpbox host:port the MCP pods dial.
@@ -50,12 +64,15 @@ func (c Config) DefaultRunnerImage() string {
 func LoadConfig(getenv func(string) string) (Config, error) {
 	env := internal.NewEnv(getenv)
 	cfg := Config{
-		Config:         internal.LoadConfig(env),
-		KeyType:        env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
-		PublicURL:      strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
-		MachineConfigs: internal.MCPMachineConfigs,
+		Config:            internal.LoadConfig(env),
+		KeyType:           env.Optional("MCP_SSH_KEY_TYPE", "rsa-4096"),
+		PublicURL:         strings.TrimRight(env.Required("MCP_PUBLIC_URL"), "/"),
+		OAuthRedirectURIs: oauthRedirectURIs,
+		UserConfigs:       internal.MCPUserConfigs,
 	}
 	cfg.LoadKube(env)
+	cfg.GitHubClientID = env.Required("MCP_GITHUB_CLIENT_ID")
+	cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
@@ -64,6 +81,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if err := validateKeyType(cfg.KeyType); err != nil {
 		return Config{}, fmt.Errorf("MCP_SSH_KEY_TYPE: %w", err)
+	}
+	if !strings.HasPrefix(cfg.PublicURL, "https://") {
+		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
 	}
 	var err error
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {
