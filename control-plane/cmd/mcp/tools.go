@@ -47,10 +47,9 @@ func errorf(code, format string, args ...any) *toolError {
 	return &toolError{Code: code, Message: fmt.Sprintf(format, args...)}
 }
 
-func errorResult(tool string, err error) *mcp.CallToolResult {
+func errorResult(err error) *mcp.CallToolResult {
 	var te *toolError
 	if !errors.As(err, &te) {
-		slog.Error("Tool failed", "tool", tool, "err", err)
 		te = errorf(codeInternal, "internal error, safe to retry")
 	}
 	sc, _ := json.Marshal(map[string]any{"error": te})
@@ -64,10 +63,12 @@ func errorResult(tool string, err error) *mcp.CallToolResult {
 
 func wrap[In, Out any](tool string, fn func(ctx context.Context, req *mcp.CallToolRequest, in In) (Out, error)) mcp.ToolHandlerFor[In, Out] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		start := time.Now()
 		out, err := fn(ctx, req, in)
+		logToolCall(tool, req, in, start, err)
 		if err != nil {
 			var zero Out
-			return errorResult(tool, err), zero, nil
+			return errorResult(err), zero, nil
 		}
 		return nil, out, nil
 	}
@@ -77,12 +78,15 @@ type tokenInfoKey struct{}
 
 // verifyAgentToken resolves the bearer token through the tokens table. Only the
 // hash is ever compared, so issuing real tokens later is a matter of rows.
-func (a *App) verifyAgentToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
 	t, ok, err := a.DB.GetTokenByHash(ctx, hashToken(token))
 	if err != nil {
+		slog.Error("Agent token lookup failed", "err", err)
 		return nil, fmt.Errorf("token lookup: %w", err)
 	}
 	if !ok || t.Disabled {
+		slog.Warn("Agent token rejected", "token_fp", tokenFingerprint(token), "token_id", t.ID,
+			"disabled", t.Disabled, "remote", remoteAddr(r))
 		return nil, fmt.Errorf("%w: unknown or disabled token", auth.ErrInvalidToken)
 	}
 	return &auth.TokenInfo{UserID: t.ID, Extra: map[string]any{"token": t}}, nil
@@ -153,6 +157,7 @@ when done.`
 func (a *App) newMCPServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "rise-riscv-runner", Version: "1"},
 		&mcp.ServerOptions{Instructions: serverInstructions})
+	srv.AddReceivingMiddleware(logMCPRequests)
 	f := false
 
 	mcp.AddTool(srv, &mcp.Tool{
@@ -266,6 +271,10 @@ func (a *App) renew(ctx context.Context, m internal.MCPMachine, d time.Duration)
 		cur, _, gerr := a.DB.GetMachine(ctx, m.PodName)
 		return cur, gerr
 	}
+	if err == nil && renewed.LeaseDeadline.After(m.LeaseDeadline) {
+		slog.Debug("Lease renewed", "machine", renewed, "lease_deadline", formatTime(renewed.LeaseDeadline),
+			"hard_deadline", formatTime(renewed.HardDeadline))
+	}
 	return renewed, err
 }
 
@@ -328,7 +337,8 @@ func (a *App) finish(ctx context.Context, podName string, status internal.MCPMac
 	if err != nil {
 		return internal.MCPMachine{}, err
 	}
-	slog.Info("Machine finished", "machine", m, "reason", reason)
+	slog.Info("Machine finished", "machine", m, "reason", reason,
+		"lifetime", a.Now().Sub(m.CreatedAt).Round(time.Second))
 	if err := a.Kube.DeletePod(ctx, podName); err != nil {
 		slog.Warn("Delete pod failed, reaper will retry", "machine", m, "err", err)
 	}

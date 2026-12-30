@@ -115,6 +115,21 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 
 The machine configs offered to agents are the `MCPMachineConfigs` table in [`internal/mcp.go`](internal/mcp.go).
 
+What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow one machine):
+
+| Message | Meaning |
+|---|---|
+| `Starting server` | Effective configuration at boot |
+| `Fleet status` | Every 5 minutes, from the reaper: active machines, MCP pods, free and total slots per config, and the jumpbox lookups and pod pulses served since the last line. Its absence means the reaper, PostgreSQL or Kubernetes is stuck |
+| `MCP request` | One MCP method other than a tool call, with the token ID and the client's user agent |
+| `Tool call` / `Tool call refused` / `Tool call failed` | One tool call with its token ID, arguments, duration and result code. Refused is a tool error returned to the agent (`WARN`), failed is an internal error (`ERROR`) |
+| `Machine reserved`, `Machine pod created`, `Machine scheduled`, `Machine ready`, `Machine allocated`, `Machine finished` | The lifecycle of one machine, with timings |
+| `Reaper ended machine` | A machine reclaimed by the reaper, with the reason and the pod state it was judged by |
+| `Agent token rejected`, `Unknown pod token on runner API`, `Key lookup rejected` | Authentication failures (`WARN`). A rejected key lookup carries the reason, and means agents cannot SSH in: check `MCP_JB_HOST_KEYS` against the jumpbox host keys |
+| `HTTP request` | The access log: `ERROR` for 5xx, `WARN` for 401 and 403, `INFO` for other 4xx. Successful requests, health checks included, are logged at `DEBUG` only |
+
+`LOGLEVEL=DEBUG` adds every HTTP request, key lookup, pod pulse, lease renewal, capacity check and reaper pass. Tokens are logged as an 8 hex digit fingerprint (`token_fp`), and keys and tool results are never logged.
+
 `jumpbox` serves every configured stage from one process, each on its own listener and backed by that stage's `mcp`. A stage is enabled when its `JUMPBOX_<STAGE>_MCP_URL` is set (`<STAGE>` is `PROD` or `STAGING`). It reads:
 
 | Variable | Required | Purpose |
