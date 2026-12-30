@@ -169,8 +169,6 @@ type CIDB interface {
 type MCPDB interface {
 	Close()
 
-	// GetTokenByHash resolves a static agent token.
-	GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error)
 	// EnsureGitHubToken returns the row of a GitHub user, creating it at
 	// the first sign-in.
 	EnsureGitHubToken(ctx context.Context, githubID int64, login string) (MCPToken, error)
@@ -209,7 +207,7 @@ type MCPDB interface {
 
 	// InsertMachine reserves m.PodName. Returns ErrDuplicatePodName when the
 	// name is taken by either workload, ErrQuotaExceeded when the token is
-	// at max_machines (checked under a lock on the token row).
+	// at maxMachines (checked under a lock on the token row).
 	InsertMachine(ctx context.Context, m MCPMachine, maxMachines int) error
 
 	GetMachine(ctx context.Context, podName string) (MCPMachine, bool, error)

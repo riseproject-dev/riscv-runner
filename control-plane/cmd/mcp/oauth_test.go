@@ -292,7 +292,7 @@ func TestOAuth_SignInAndRefresh(t *testing.T) {
 	if s := e.mcpStatus(t, renewed.AccessToken).StatusCode; s == http.StatusUnauthorized {
 		t.Errorf("fresh access token refused")
 	}
-	e.db.OAuthGrants[0].AccessExpiresAt = time.Now().Add(-time.Minute)
+	e.db.OAuthGrants[len(e.db.OAuthGrants)-1].AccessExpiresAt = time.Now().Add(-time.Minute)
 	if s := e.mcpStatus(t, renewed.AccessToken).StatusCode; s != http.StatusUnauthorized {
 		t.Errorf("expired access token: status %d", s)
 	}
@@ -302,6 +302,10 @@ func TestOAuth_SignInAndRefresh(t *testing.T) {
 // configs. The config and quota tables grant more to the users they name.
 func TestOAuth_NewUserAndGrants(t *testing.T) {
 	e := newOAuthEnv(t)
+	e.app.Config.UserConfigs = []internal.MCPUserConfig{
+		{UserID: 1, MaxMachines: 2, Boards: []internal.NodeSelector{testK3Sel}},
+		{MaxMachines: 1, MaxLifetime: 4 * time.Hour, Boards: []internal.NodeSelector{testSel}},
+	}
 	e.bootPods(t)
 	clientID := e.register(t, "http://localhost/callback")
 	session := func(githubCode string) *mcp.ClientSession {
@@ -391,7 +395,7 @@ func TestUserConfigFor(t *testing.T) {
 	}
 }
 
-// Every board of the shipped table needs a description, and one name.
+// Every board of the shipped table needs a provider, and one name.
 func TestUserConfigs_Shipped(t *testing.T) {
 	if def := internal.MCPUserConfigFor(internal.MCPUserConfigs, 0); def.MaxMachines < 1 || def.MaxLifetime <= 0 || len(def.Boards) == 0 {
 		t.Errorf("entry of every user = %+v", def)
@@ -399,7 +403,7 @@ func TestUserConfigs_Shipped(t *testing.T) {
 	names := map[string]bool{}
 	for _, b := range internal.MCPBoards(internal.MCPUserConfigs) {
 		c := internal.MCPMachineConfigFor(b)
-		if !b.Valid() || c.Description == "" || names[c.Name] {
+		if !b.Valid() || b.Provider == "" || c.Description != b.Provider+"/"+b.Board || names[c.Name] {
 			t.Errorf("board %+v: description %q, duplicate name %v", b, c.Description, names[c.Name])
 		}
 		names[c.Name] = true

@@ -125,11 +125,8 @@ SET search_path TO "mcp-prod";
 
 CREATE TABLE tokens (
     id            TEXT PRIMARY KEY,
-    token_hash    BYTEA UNIQUE,                   -- sha256 of a static agent bearer token, if the row has one
-    github_id     BIGINT UNIQUE,                  -- numeric GitHub user ID that signs in as this row
+    github_id     BIGINT NOT NULL UNIQUE,         -- numeric GitHub user ID that signs in as this row
     description   TEXT NOT NULL,
-    max_machines  INT,                            -- static tokens: concurrent active machines
-    max_lifetime  INTERVAL,                       -- static tokens: hard_deadline = created_at + max_lifetime
     disabled      BOOLEAN NOT NULL DEFAULT FALSE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -193,7 +190,8 @@ CREATE INDEX idx_oauth_grants_client ON oauth_grants (client_id);
 CREATE INDEX idx_oauth_requests_client ON oauth_requests (client_id);
 ```
 
-A schema created before sign-in with GitHub existed needs the `tokens` changes below, then the three `oauth_*` tables and their indexes from the block above. 
+A schema created before sign-in with GitHub existed is migrated in two steps, because the version deployed before still reads the columns that go away. Before the deploy, add the three `oauth_*` tables and their indexes from the block above, and the new column:
+
 ```sql
 SET search_path TO "mcp-prod";
 
@@ -203,15 +201,27 @@ ALTER TABLE tokens ALTER COLUMN max_lifetime DROP NOT NULL;
 ALTER TABLE tokens ADD COLUMN github_id BIGINT UNIQUE;
 ```
 
-- A `tokens` row is a principal: it owns machines and carries the quota. It is reached with a static bearer token (`token_hash`), by signing in with GitHub (`github_id`), or both. Any GitHub user may sign in: the first sign-in creates the row `gh-<github_id>`, and later ones update its description with the current login. A user whose row is `disabled` is refused.
-- What a GitHub user may do is in code, not in the row: `MCPUserConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go) holds the quota and the boards of every user, and of each user granted more. `list_configs` and `allocate` hide the boards a user has no grant for. The quota columns of a GitHub row are `NULL`.
-- A static token takes its quota from its row and may use every board of that table.
+Once the new version serves, the tokens issued by hand no longer work and quotas are in code. Remove their rows, with the history of their machines, and the old columns. A machine of theirs that is still active is stopped first, by setting its `hard_deadline` to `now()` and waiting for the reaper:
+
+```sql
+SET search_path TO "mcp-prod";
+
+DELETE FROM machines WHERE token_id IN (SELECT id FROM tokens WHERE github_id IS NULL);
+DELETE FROM tokens WHERE github_id IS NULL;
+ALTER TABLE tokens ALTER COLUMN github_id SET NOT NULL;
+ALTER TABLE tokens DROP COLUMN token_hash;
+ALTER TABLE tokens DROP COLUMN max_machines;
+ALTER TABLE tokens DROP COLUMN max_lifetime;
+```
+
+- A `tokens` row is a principal: it owns machines. It is reached by signing in with GitHub (`github_id`). Any GitHub user may sign in: the first sign-in creates the row `gh-<github_id>`, and later ones update its description with the current login. A user whose row is `disabled` is refused.
+- What a token may do is in code, not in the row: `MCPUserConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go) holds the quota and the boards of every user, and of each user granted more. `list_configs` and `allocate` hide the boards a user has no grant for.
 - An OAuth access token resolves to its `tokens` row through `oauth_grants` at each request, so disabling the row cuts off every agent of that user at once. Refreshing replaces both hashes of the grant in place.
 - Only hashes of states, codes and tokens are stored. An `oauth_requests` row is deleted when its code is redeemed, so a code works once.
 - The reaper deletes expired requests and grants, and the clients older than 30 days that hold neither. Registration is unauthenticated, so this is what bounds `oauth_clients`.
 - Private keys are never stored, and no column records a key type: fingerprints and `authorized_keys` lines carry it.
 - A machine's keys are accepted by the jumpbox only while its row is `provisioning` or `ready`. Moving the row to `finished` or `failed` revokes both keys at once.
-- Inserts lock the token row (`SELECT ... FOR UPDATE`) before counting active machines, so concurrent allocations cannot exceed `max_machines`.
+- Inserts lock the token row (`SELECT ... FOR UPDATE`) before counting active machines, so concurrent allocations cannot exceed the `MaxMachines` of the token.
 - The reaper claims active rows with `FOR UPDATE SKIP LOCKED`, so a second allocation service replica is harmless.
 
 ## Demand matching query

@@ -49,7 +49,8 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 	if err != nil {
 		return AllocateOutput{}, err
 	}
-	cfg, ok := findConfig(tok, in.Config)
+	quota := a.userConfig(tok)
+	cfg, ok := findConfig(quota, in.Config)
 	if !ok {
 		return AllocateOutput{}, errorf(codeUnknownConfig, "unknown config %q, see list_configs", in.Config)
 	}
@@ -57,8 +58,8 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 	if err != nil {
 		return AllocateOutput{}, err
 	}
-	if active >= tok.MaxMachines {
-		return AllocateOutput{}, errorf(codeQuotaExceeded, "%d of %d machines in use, release one first", active, tok.MaxMachines)
+	if active >= quota.MaxMachines {
+		return AllocateOutput{}, errorf(codeQuotaExceeded, "%d of %d machines in use, release one first", active, quota.MaxMachines)
 	}
 	if err := a.checkCapacity(ctx, cfg); err != nil {
 		return AllocateOutput{}, err
@@ -70,11 +71,11 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 		return AllocateOutput{}, err
 	}
 	keygenMS := elapsedMS(start)
-	m, err := a.reserveMachine(ctx, tok, cfg, keys)
+	m, err := a.reserveMachine(ctx, tok, quota, cfg, keys)
 	if err != nil {
 		return AllocateOutput{}, err
 	}
-	slog.Info("Machine reserved", "machine", m, "in_use", active+1, "max_machines", tok.MaxMachines,
+	slog.Info("Machine reserved", "machine", m, "in_use", active+1, "max_machines", quota.MaxMachines,
 		"keygen_ms", keygenMS, "lease_deadline", formatTime(m.LeaseDeadline), "hard_deadline", formatTime(m.HardDeadline))
 
 	if err := a.createPod(ctx, cfg, m, keys); err != nil {
@@ -110,9 +111,9 @@ func (a *App) checkCapacity(ctx context.Context, cfg internal.MCPMachineConfig) 
 
 // reserveMachine inserts the provisioning row, which is what reserves the
 // pod name against both workloads.
-func (a *App) reserveMachine(ctx context.Context, tok internal.MCPToken, cfg internal.MCPMachineConfig, keys machineKeys) (internal.MCPMachine, error) {
+func (a *App) reserveMachine(ctx context.Context, tok internal.MCPToken, quota internal.MCPUserConfig, cfg internal.MCPMachineConfig, keys machineKeys) (internal.MCPMachine, error) {
 	now := a.Now()
-	hard := now.Add(tok.MaxLifetime)
+	hard := now.Add(quota.MaxLifetime)
 	m := internal.MCPMachine{
 		TokenID:        tok.ID,
 		Config:         cfg.Name,
@@ -128,14 +129,14 @@ func (a *App) reserveMachine(ctx context.Context, tok internal.MCPToken, cfg int
 	}
 	for range nameReservationTries {
 		m.PodName = a.Config.NewPodName(internal.WorkloadMCP)
-		err := a.DB.InsertMachine(ctx, m, tok.MaxMachines)
+		err := a.DB.InsertMachine(ctx, m, quota.MaxMachines)
 		switch {
 		case err == nil:
 			return m, nil
 		case errors.Is(err, internal.ErrDuplicatePodName):
 			slog.Warn("Machine name collision, regenerating", "pod_name", m.PodName)
 		case errors.Is(err, internal.ErrMCPQuotaExceeded):
-			return internal.MCPMachine{}, errorf(codeQuotaExceeded, "machine quota of %d reached, release one first", tok.MaxMachines)
+			return internal.MCPMachine{}, errorf(codeQuotaExceeded, "machine quota of %d reached, release one first", quota.MaxMachines)
 		default:
 			return internal.MCPMachine{}, err
 		}

@@ -44,8 +44,8 @@ const (
 	MCPFinishNoCapacity   MCPFinishReason = "no_capacity"
 )
 
-// MCPUserConfig is what GitHub users may allocate: how many machines, for
-// how long, and on which boards.
+// MCPUserConfig is what a token may allocate: how many machines, for how
+// long, and on which boards.
 type MCPUserConfig struct {
 	// UserID is a GitHub user ID. 0 is the entry of every user.
 	UserID int64
@@ -77,12 +77,6 @@ var MCPUserConfigs = []MCPUserConfig{
 			{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
 		},
 	},
-}
-
-// MCPBoardDescriptions is what list_configs says about a board.
-var MCPBoardDescriptions = map[string]string{
-	BoardScalewayEMRV1: "Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC)",
-	BoardSpacemitK3:    "SpacemiT K3 (RVA23)",
 }
 
 // MCPUserConfigFor resolves one GitHub user's quota and boards: their own
@@ -137,7 +131,7 @@ type MCPMachineConfig struct {
 }
 
 func MCPMachineConfigFor(sel NodeSelector) MCPMachineConfig {
-	return MCPMachineConfig{Name: sel.Board, Description: MCPBoardDescriptions[sel.Board], Selector: sel}
+	return MCPMachineConfig{Name: sel.Board, Description: sel.Provider + "/" + sel.Board, Selector: sel}
 }
 
 // The jumpbox's public address. One process serves both stages, each on its
@@ -163,15 +157,8 @@ const (
 type MCPToken struct {
 	ID          string
 	Description string
-	// MaxMachines and MaxLifetime come from the row for a static token and
-	// from MCPUserConfigs for a GitHub user.
-	MaxMachines int
-	MaxLifetime time.Duration
 	Disabled    bool
-	// GitHubID is 0 for a static token.
-	GitHubID int64
-	// Boards are what the token may list and allocate.
-	Boards []NodeSelector
+	GitHubID    int64
 }
 
 // MCPOAuthClient is one row of the oauth_clients table: an agent that
@@ -259,7 +246,7 @@ type MCPKeyBinding struct {
 
 var (
 	// ErrMCPQuotaExceeded is returned by InsertMachine when the token already
-	// holds max_machines active machines.
+	// holds maxMachines active machines.
 	ErrMCPQuotaExceeded = errors.New("quota exceeded")
 	// ErrMCPMachineNotActive is returned by lifecycle updates on a machine that
 	// is finished, failed or unknown.
@@ -364,27 +351,15 @@ func (d *pgMCPDB) updateMachine(ctx context.Context, sql string, args ...any) (M
 	return m, err
 }
 
-const tokenColumns = `t.id, t.description, COALESCE(t.max_machines, 0),
-	COALESCE(EXTRACT(EPOCH FROM t.max_lifetime), 0)::float8, t.disabled, COALESCE(t.github_id, 0)`
+const tokenColumns = `t.id, t.description, t.disabled, t.github_id`
 
 func scanToken(row pgx.Row, extra ...any) (MCPToken, bool, error) {
 	var t MCPToken
-	var lifetimeSecs float64
-	dest := append([]any{&t.ID, &t.Description, &t.MaxMachines, &lifetimeSecs, &t.Disabled, &t.GitHubID}, extra...)
-	err := row.Scan(dest...)
+	err := row.Scan(append([]any{&t.ID, &t.Description, &t.Disabled, &t.GitHubID}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return MCPToken{}, false, nil
 	}
-	if err != nil {
-		return MCPToken{}, false, err
-	}
-	t.MaxLifetime = time.Duration(lifetimeSecs * float64(time.Second))
-	return t, true, nil
-}
-
-func (d *pgMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (MCPToken, bool, error) {
-	return scanToken(d.q(ctx).QueryRow(ctx,
-		`SELECT `+tokenColumns+` FROM tokens t WHERE t.token_hash = $1`, hash))
+	return t, err == nil, err
 }
 
 // The description follows the login, which a user can change.

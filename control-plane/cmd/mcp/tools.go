@@ -76,16 +76,11 @@ func wrap[In, Out any](tool string, fn func(ctx context.Context, req *mcp.CallTo
 
 type tokenInfoKey struct{}
 
-// verifyAgentToken resolves the bearer token to a row of the tokens table:
-// directly for a static token, through its grant for an OAuth access token.
-// Only hashes are ever compared.
+// verifyAgentToken resolves the access token to a row of the tokens table
+// through its grant. Only hashes are ever compared.
 func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
 	hash := hashToken(token)
-	var expires time.Time
-	t, ok, err := a.DB.GetTokenByHash(ctx, hash)
-	if err == nil && !ok {
-		t, expires, ok, err = a.DB.GetTokenByAccessHash(ctx, hash)
-	}
+	t, expires, ok, err := a.DB.GetTokenByAccessHash(ctx, hash)
 	if err != nil {
 		slog.Error("Agent token lookup failed", "err", err)
 		return nil, fmt.Errorf("token lookup: %w", err)
@@ -95,14 +90,7 @@ func (a *App) verifyAgentToken(ctx context.Context, token string, r *http.Reques
 			"disabled", t.Disabled, "remote", remoteAddr(r))
 		return nil, fmt.Errorf("%w: unknown or disabled token", auth.ErrInvalidToken)
 	}
-	// A static token is issued by hand: its quota is in its row and it may
-	// use every board.
-	t.Boards = internal.MCPBoards(a.Config.UserConfigs)
-	if t.GitHubID != 0 {
-		uc := internal.MCPUserConfigFor(a.Config.UserConfigs, t.GitHubID)
-		t.MaxMachines, t.MaxLifetime, t.Boards = uc.MaxMachines, uc.MaxLifetime, uc.Boards
-	}
-	// Static tokens carry no expiration; the middleware enforces this one.
+	// The middleware enforces the expiration.
 	return &auth.TokenInfo{UserID: t.ID, Expiration: expires, Extra: map[string]any{"token": t}}, nil
 }
 
@@ -122,8 +110,7 @@ func (a *App) mcpHandler() http.Handler {
 		// which trips the SDK's DNS-rebinding check. Bearer auth makes it moot.
 		&mcp.StreamableHTTPOptions{Stateless: true, Logger: slog.Default(), DisableLocalhostProtection: true})
 	return auth.RequireBearerToken(a.verifyAgentToken, &auth.RequireBearerTokenOptions{
-		AllowMissingExpiration: true,
-		ResourceMetadataURL:    a.resourceMetadataURL(),
+		ResourceMetadataURL: a.resourceMetadataURL(),
 	})(h)
 }
 
@@ -229,10 +216,14 @@ func keepaliveSchema() *jsonschema.Schema {
 	return s
 }
 
+func (a *App) userConfig(tok internal.MCPToken) internal.MCPUserConfig {
+	return internal.MCPUserConfigFor(a.Config.UserConfigs, tok.GitHubID)
+}
+
 // findConfig hides the boards the token has no grant for behind the same
 // miss as unknown names.
-func findConfig(tok internal.MCPToken, name string) (internal.MCPMachineConfig, bool) {
-	for _, b := range tok.Boards {
+func findConfig(uc internal.MCPUserConfig, name string) (internal.MCPMachineConfig, bool) {
+	for _, b := range uc.Boards {
 		if c := internal.MCPMachineConfigFor(b); c.Name == name {
 			return c, true
 		}
@@ -246,7 +237,7 @@ func (a *App) listConfigs(ctx context.Context, req *mcp.CallToolRequest, _ ListC
 		return ListConfigsOutput{}, err
 	}
 	out := ListConfigsOutput{Configs: []ConfigInfo{}}
-	for _, b := range tok.Boards {
+	for _, b := range a.userConfig(tok).Boards {
 		c := internal.MCPMachineConfigFor(b)
 		capacity, err := a.Kube.AvailableSlots(ctx, c.Selector)
 		if err != nil {

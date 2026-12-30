@@ -119,8 +119,18 @@ custom:
         MCP_SSH_KEY_TYPE: "rsa-4096"
         MCP_GITHUB_CLIENT_ID: ${env:MCP_GITHUB_CLIENT_ID}
         MCP_GITHUB_CLIENT_SECRET_SECRET_ID: ${self:custom.secret-ids.mcp-github-client-secret}
-        # Callbacks of the agents hosted by Claude. Local agents use loopback.
-        MCP_OAUTH_REDIRECT_URIS: "https://claude.ai/api/mcp/auth_callback,https://claude.com/api/mcp/auth_callback"
+        # Callbacks of the agents that do not sign in over loopback: Claude,
+        # ChatGPT, Antigravity, Cursor, VS Code. Sources are in the README.
+        MCP_OAUTH_REDIRECT_URIS: >-
+          https://claude.ai/api/mcp/auth_callback,
+          https://claude.com/api/mcp/auth_callback,
+          https://chatgpt.com/connector_platform_oauth_redirect,
+          https://antigravity.google/oauth-callback,
+          https://antigravity.google.com/oauth/callback,
+          https://www.cursor.com/agents/mcp/oauth/callback,
+          cursor://anysphere.cursor-mcp/oauth/callback,
+          https://vscode.dev/redirect,
+          https://insiders.vscode.dev/redirect
       healthCheck:
         type: http
         httpPath: /health

@@ -144,9 +144,7 @@ Add the ID next to the others in [`internal/ci.go`](https://github.com/riseproje
 
 Merge and deploy. The grant reaches the user's agent at its next request after the deploy, without signing in again. Removing the entry takes the grant back: machines the user already holds keep running until their lease ends.
 
-**Offer a new board.** List its selector in the `Boards` of the users who get it, or of every user, and give it a line in `MCPBoardDescriptions`, which is what `list_configs` says about it. Two selectors of the same `Board` cannot both be listed: agents know a machine type by that name.
-
-**Static tokens** are not GitHub users: their quota is the `max_machines` and `max_lifetime` of their row, and they may use every board of the table.
+**Offer a new board.** List its selector in the `Boards` of the users who get it, or of every user. `list_configs` names it by its `Board` and describes it as `provider/board`. Two selectors of the same `Board` cannot both be listed: agents know a machine type by that name.
 
 **Block a user.** This is the one change made in the database, so that it takes effect at the user's next request, without a deploy. Each stage keeps a row per user who signed in, in the `tokens` table of `mcp-prod` or `mcp-staging` (see [MCP schemas](../architecture/database#mcp-schemas)). Open a database session as in [Inspecting database state](#inspecting-database-state), then disable the row. Every agent of the user is refused, and so is signing in again. Do not delete the row: the next sign-in would create a fresh one.
 

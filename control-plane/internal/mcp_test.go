@@ -4,7 +4,6 @@ package internal
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"os"
 	"testing"
@@ -124,24 +123,22 @@ func TestMCPDB_Postgres(t *testing.T) {
 	for _, q := range []string{
 		`DELETE FROM oauth_clients`,
 		`DELETE FROM machines`,
-		`DELETE FROM tokens WHERE id <> 'placeholder'`,
-		`UPDATE tokens SET max_machines = 2 WHERE id = 'placeholder'`,
+		`DELETE FROM tokens`,
 	} {
 		if _, err := db.pool.Exec(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
 
-	h := sha256.Sum256([]byte("0000000000000000000000000000000000000000000000000000000000000000"))
-	tok, ok, err := db.GetTokenByHash(ctx, h[:])
-	if err != nil || !ok || tok.ID != "placeholder" || tok.MaxLifetime != 8*time.Hour || tok.MaxMachines != 2 {
-		t.Fatalf("placeholder token = %+v ok=%v err=%v", tok, ok, err)
+	tok, err := db.EnsureGitHubToken(ctx, 7, "owner")
+	if err != nil || tok.ID != "gh-7" {
+		t.Fatalf("owner token = %+v err=%v", tok, err)
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	machine := func(name, suffix string) MCPMachine {
 		return MCPMachine{
-			PodName: name, TokenID: "placeholder", Config: "scaleway-em-rv1",
+			PodName: name, TokenID: "gh-7", Config: "scaleway-em-rv1",
 			AgentKeyFP: "SHA256:agent" + suffix, AgentPublicKey: "ssh-rsa A" + suffix,
 			PodKeyFP: "SHA256:pod" + suffix, PodTokenHash: []byte("pod" + suffix),
 			HostPublicKey: "ssh-rsa H" + suffix, CreatedAt: now,
@@ -161,7 +158,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 	if err := db.InsertMachine(ctx, machine("m3", "3"), 2); !errors.Is(err, ErrMCPQuotaExceeded) {
 		t.Errorf("third insert: %v want quota", err)
 	}
-	if n, err := db.CountActiveMachines(ctx, "placeholder"); err != nil || n != 2 {
+	if n, err := db.CountActiveMachines(ctx, "gh-7"); err != nil || n != 2 {
 		t.Errorf("count = %d, %v", n, err)
 	}
 
@@ -217,7 +214,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 	if got.K8sNode == nil || *got.K8sNode != "node-1" {
 		t.Errorf("k8s_node = %v", got.K8sNode)
 	}
-	active, err := db.ListActiveMachines(ctx, "placeholder")
+	active, err := db.ListActiveMachines(ctx, "gh-7")
 	if err != nil || len(active) != 1 || active[0].PodName != "m1" {
 		t.Errorf("active = %+v %v", active, err)
 	}
@@ -226,9 +223,6 @@ func TestMCPDB_Postgres(t *testing.T) {
 		t.Errorf("names = %v %v", names, err)
 	}
 
-	if tok.GitHubID != 0 {
-		t.Errorf("placeholder github id = %d", tok.GitHubID)
-	}
 	for _, login := range []string{"alice", "alice-renamed"} {
 		alice, err := db.EnsureGitHubToken(ctx, 42, login)
 		if err != nil || alice.ID != "gh-42" || alice.Description != "GitHub user "+login || alice.Disabled || alice.GitHubID != 42 {
@@ -266,7 +260,7 @@ func TestMCPDB_Postgres(t *testing.T) {
 	if ok, err := db.SetOAuthRequestUser(ctx, req.StateHash, "gh-42", "alice", now); !ok || err != nil {
 		t.Fatalf("set user: ok=%v err=%v", ok, err)
 	}
-	if ok, _ := db.SetOAuthRequestUser(ctx, req.StateHash, "placeholder", "mallory", now); ok {
+	if ok, _ := db.SetOAuthRequestUser(ctx, req.StateHash, "gh-7", "mallory", now); ok {
 		t.Error("user replaced")
 	}
 	if ok, err := db.SetOAuthRequestCode(ctx, req.StateHash, []byte("code"), now.Add(time.Minute), now); !ok || err != nil {

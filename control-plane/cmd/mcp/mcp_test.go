@@ -65,14 +65,13 @@ func testHostKey(t *testing.T) string {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	db := testutil.NewFakeMCPDB()
-	db.TokensByHash[string(hashToken(placeholderToken))] = internal.MCPToken{
-		ID: "placeholder", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
-	}
-	db.TokensByHash[string(hashToken(otherToken))] = internal.MCPToken{
-		ID: "other", MaxMachines: 2, MaxLifetime: 8 * time.Hour,
-	}
-	db.TokensByHash[string(hashToken("disabled"))] = internal.MCPToken{
-		ID: "disabled", MaxMachines: 2, MaxLifetime: 8 * time.Hour, Disabled: true,
+	for i, tok := range []string{placeholderToken, otherToken, "disabled"} {
+		id := int64(10 + i)
+		row := internal.MCPToken{ID: []string{"placeholder", "other", "disabled"}[i], GitHubID: id, Disabled: tok == "disabled"}
+		db.TokensByGitHubID[id] = row
+		db.OAuthGrants = append(db.OAuthGrants, internal.MCPOAuthGrant{
+			TokenID: row.ID, AccessHash: hashToken(tok), AccessExpiresAt: time.Now().Add(time.Hour),
+		})
 	}
 	kube := testutil.NewFakeKube()
 	kube.SlotsByPool[testSel.Key()] = 4
@@ -89,8 +88,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		JBPort:     22,
 		PublicURL:  "https://as.example",
 		UserConfigs: []internal.MCPUserConfig{
-			{UserID: 1, MaxMachines: 2, Boards: []internal.NodeSelector{testK3Sel}},
-			{MaxMachines: 1, MaxLifetime: 4 * time.Hour, Boards: []internal.NodeSelector{testSel}},
+			{UserID: 1, MaxMachines: 3, Boards: []internal.NodeSelector{testK3Sel}},
+			{UserID: 10, Boards: []internal.NodeSelector{testK3Sel}},
+			{UserID: 11, Boards: []internal.NodeSelector{testK3Sel}},
+			{MaxMachines: 2, MaxLifetime: 8 * time.Hour, Boards: []internal.NodeSelector{testSel}},
 		},
 	}
 	cfg.RunnerImage = cfg.DefaultRunnerImage()
@@ -244,7 +245,7 @@ func TestMCP_ListConfigs(t *testing.T) {
 	if code := call(t, cs, "list_configs", map[string]any{}, &out); code != "" {
 		t.Fatalf("code %s", code)
 	}
-	// A static token sees the restricted configs too.
+	// The token has a grant for the restricted config.
 	if len(out.Configs) != 2 || out.Configs[0].Name != "scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 ||
 		out.Configs[1].Name != "spacemit-k3" {
 		t.Errorf("configs = %+v", out.Configs)
@@ -601,7 +602,7 @@ func TestLoadConfig(t *testing.T) {
 	env := map[string]string{
 		"MCP_GITHUB_CLIENT_ID":     "Iv23x",
 		"MCP_GITHUB_CLIENT_SECRET": "s3cret",
-		"MCP_OAUTH_REDIRECT_URIS":  "https://a.example/cb, https://b.example/cb",
+		"MCP_OAUTH_REDIRECT_URIS":  "https://a.example/cb, cursor://b.example/cb",
 		"POSTGRES_URL":             "postgres://x",
 		"K8S_KUBECONFIG":           "k",
 		"MCP_JB_HOST_KEYS":         hostKey + " comment\n\n# old key\n",
@@ -633,7 +634,7 @@ func TestLoadConfig(t *testing.T) {
 	env["PROD"] = "true"
 
 	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) != 2 ||
-		cfg.OAuthRedirectURIs[1] != "https://b.example/cb" {
+		cfg.OAuthRedirectURIs[1] != "cursor://b.example/cb" {
 		t.Errorf("sign-in config = %+v", cfg)
 	}
 	for _, k := range []string{"MCP_GITHUB_CLIENT_ID", "MCP_GITHUB_CLIENT_SECRET", "MCP_OAUTH_REDIRECT_URIS"} {

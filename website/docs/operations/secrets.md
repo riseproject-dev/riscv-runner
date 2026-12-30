@@ -56,7 +56,6 @@ Outside both:
 | Jumpbox SSH host key | Secret Manager `rise-riscv-runner-jumpbox-host-keys` (`16c1de7a-eaa6-4384-a27d-e320a8e69890`); its public half is the `MCP_JB_HOST_KEYS` variable of the `staging` and `prod` environments | the jumpbox VM; MCP pods pin the public half |
 | Jumpbox Scaleway API key (IAM application `rise-riscv-runner-jumpbox`) | user-data `scw-secret-key` of the `riscv-runner-jumpbox` VM | the jumpbox VM, to read its secrets |
 | MCP sign-in tokens | held by each user's agent; their SHA-256 in the `oauth_grants` table of `mcp-staging` and `mcp-prod` | MCP agents of users who signed in with GitHub |
-| MCP agent tokens | Secret Manager `rise-riscv-runner-mcp-staging-agent-token` (`7dc69ac0-6e10-41ae-832d-d64e14c617be`) and `rise-riscv-runner-mcp-prod-agent-token` (`78db1d44-c777-4c7f-9b58-bd741134abd8`); their SHA-256 in the `tokens` table of `mcp-staging` and `mcp-prod` | MCP agents |
 
 The CI application (and so every container) and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
 
@@ -629,15 +628,7 @@ The jumpbox reads every enabled version of the secret, oldest first. It serves t
    gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
    ```
 
-5. Wait until every machine allocated before the deploy of step 4 has ended. No machine outlives the `max_lifetime` of its token, so wait for the longest one, counted from the end of that deploy. At a `psql` prompt ([Inspecting database state](runbooks#inspecting-database-state)):
-
-   ```sql
-   SELECT max(max_lifetime) FROM "mcp-prod".tokens;
-   ```
-
-   ```sql
-   SELECT max(max_lifetime) FROM "mcp-staging".tokens;
-   ```
+5. Wait until every machine allocated before the deploy of step 4 has ended. No machine outlives the `MaxLifetime` of its token, so wait for the longest one in `MCPUserConfigs` ([`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go)), counted from the end of that deploy.
 
    If the key leaked, do not wait. **The machines allocated before step 4 then lose their tunnel for good** in step 6: their users must allocate new ones.
 
@@ -785,83 +776,6 @@ The key in `SCW_SECRET_KEY`. The deploy runs with it and gives it to the contain
 
    ```bash
    scw secret version delete 8e2b3847-2788-4d2d-9c63-7435f09e2249 revision=<number> region=fr-par
-   ```
-
-## MCP agent tokens
-
-An agent's token is a row of the `tokens` table, which holds its SHA-256. The change adds a row for the new token, with the same limits, then disables the old row. `mcp` reads the table at each request, so no deploy is needed.
-
-The steps are written for staging. For prod, use `prod` in the file names, the secret `78db1d44-c777-4c7f-9b58-bd741134abd8` and the schema `"mcp-prod"`. If the [PostgreSQL](#postgresql) user is changed too, do this section first.
-
-1. Save the current token and generate the new one:
-
-   ```bash
-   scw secret version access 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=latest_enabled raw=true region=fr-par > agent-token-staging.old
-   ```
-
-   ```bash
-   openssl rand -hex 32 | tr -d '\n' > agent-token-staging.new
-   ```
-
-2. Print the SHA-256 of both. The first line is the old hash, the second the new hash:
-
-   ```bash
-   sha256sum agent-token-staging.old agent-token-staging.new
-   ```
-
-3. Find the prod control plane and fetch the database URL:
-
-   ```bash
-   CP=$(scw instance server list zone=fr-par-2 name=riscv-runner-control-plane-0 -o json | jq -r '.[0].public_ip.address'); echo $CP
-   ```
-
-   ```bash
-   scw secret version access 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=latest_enabled raw=true region=fr-par > pg-url
-   ```
-
-4. Open a database session:
-
-   ```bash
-   ssh -t root@$CP "psql '$(cat pg-url)'"
-   ```
-
-5. At the prompt, add the row of the new token. Replace the two hashes with those of step 2, and the date with today's. It must answer `INSERT 0 1`:
-
-   ```sql
-   INSERT INTO "mcp-staging".tokens (id, token_hash, description, max_machines, max_lifetime)
-   SELECT 'agent-20270131', decode('<new hash>', 'hex'), description, max_machines, max_lifetime
-   FROM "mcp-staging".tokens WHERE token_hash = decode('<old hash>', 'hex');
-   ```
-
-   Keep the session open.
-
-6. In a second terminal, in the same folder, store the new token:
-
-   ```bash
-   scw secret version create 7dc69ac0-6e10-41ae-832d-d64e14c617be data=@agent-token-staging.new region=fr-par
-   ```
-
-7. Give the new token to the agents that use it. Each one reads it from Secret Manager (`rise-riscv-runner-mcp-staging-agent-token`).
-8. Back in the database session, disable the old token. It must answer `UPDATE 1`:
-
-   ```sql
-   UPDATE "mcp-staging".tokens SET disabled = true WHERE token_hash = decode('<old hash>', 'hex');
-   ```
-
-   Then leave the session:
-
-   ```sql
-   \q
-   ```
-
-9. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
-
-   ```bash
-   scw secret version list 7dc69ac0-6e10-41ae-832d-d64e14c617be region=fr-par
-   ```
-
-   ```bash
-   scw secret version delete 7dc69ac0-6e10-41ae-832d-d64e14c617be revision=<number> region=fr-par
    ```
 
 ## MCP sign-in tokens

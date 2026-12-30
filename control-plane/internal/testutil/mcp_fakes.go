@@ -17,7 +17,6 @@ import (
 type FakeMCPDB struct {
 	mu sync.Mutex
 
-	TokensByHash map[string]internal.MCPToken
 	// TokensByGitHubID are the users who signed in, or were set up before.
 	TokensByGitHubID map[int64]internal.MCPToken
 	Machines         map[string]internal.MCPMachine
@@ -32,7 +31,6 @@ type FakeMCPDB struct {
 
 func NewFakeMCPDB() *FakeMCPDB {
 	return &FakeMCPDB{
-		TokensByHash:     map[string]internal.MCPToken{},
 		TokensByGitHubID: map[int64]internal.MCPToken{},
 		Machines:         map[string]internal.MCPMachine{},
 		OAuthClients:     map[string]internal.MCPOAuthClient{},
@@ -55,20 +53,7 @@ func (f *FakeMCPDB) PutMachine(m internal.MCPMachine) {
 	f.Machines[m.PodName] = m
 }
 
-func (f *FakeMCPDB) GetTokenByHash(ctx context.Context, hash []byte) (internal.MCPToken, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t, ok := f.TokensByHash[string(hash)]
-	return t, ok, nil
-}
-
-// tokenLocked finds a token row by ID among static and GitHub rows.
 func (f *FakeMCPDB) tokenLocked(id string) (internal.MCPToken, bool) {
-	for _, t := range f.TokensByHash {
-		if t.ID == id {
-			return t, true
-		}
-	}
 	for _, t := range f.TokensByGitHubID {
 		if t.ID == id {
 			return t, true

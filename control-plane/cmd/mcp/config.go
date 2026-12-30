@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -28,7 +29,8 @@ type Config struct {
 	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
 	GitHubClientID     string
 	GitHubClientSecret string
-	// OAuthRedirectURIs are the non-loopback callbacks agents may register.
+	// OAuthRedirectURIs are the non-loopback callbacks agents may register:
+	// https URLs, or the private scheme of a desktop agent.
 	OAuthRedirectURIs []string
 	// UserConfigs is who may allocate what.
 	UserConfigs []internal.MCPUserConfig
@@ -90,8 +92,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
 	}
 	for _, u := range cfg.OAuthRedirectURIs {
-		if !strings.HasPrefix(u, "https://") {
-			return Config{}, fmt.Errorf("MCP_OAUTH_REDIRECT_URIS: %q is not an https URL", u)
+		if p, err := url.Parse(u); err != nil || p.Scheme == "" || p.Scheme == "http" || p.Host == "" || p.Fragment != "" {
+			return Config{}, fmt.Errorf("MCP_OAUTH_REDIRECT_URIS: %q is neither an https URL nor a private-scheme URI", u)
 		}
 	}
 	var err error

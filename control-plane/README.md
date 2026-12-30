@@ -111,19 +111,26 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_PUBLIC_URL` | yes | `https` base URL of this service, given to pods as `RISE_RISCV_RUNNER_AS_URL`. It is also the OAuth issuer, and `MCP_PUBLIC_URL/mcp` must be the URL users add to their agent |
 | `MCP_GITHUB_CLIENT_ID` | yes | Client ID of the GitHub App users sign in with |
 | `MCP_GITHUB_CLIENT_SECRET` | yes | Its client secret, read as a secret (see above) |
-| `MCP_OAUTH_REDIRECT_URIS` | yes | Comma-separated `https` callback URLs agents may register, besides `http://localhost` and `http://127.0.0.1` on any port. Set in [`serverless.yml`](serverless.yml) to the callbacks of the agents hosted by Claude |
+| `MCP_OAUTH_REDIRECT_URIS` | yes | Comma-separated callbacks agents may register, besides `http://localhost` and `http://127.0.0.1` on any port: `https` URLs, or the private scheme of a desktop agent. Set in [`serverless.yml`](serverless.yml), see below |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
-Who may allocate what is the `MCPUserConfigs` table in [`internal/mcp.go`](internal/mcp.go): one entry per GitHub user with a grant, and one entry for every user. Each sets a quota (`MaxMachines`, `MaxLifetime`) and the boards it opens, as node selectors. A user gets the boards of their own entry on top of those of every user, and sees no other in `list_configs`. A board is offered under its `Board` name, with the description in `MCPBoardDescriptions`.
+Who may allocate what is the `MCPUserConfigs` table in [`internal/mcp.go`](internal/mcp.go): one entry per GitHub user with a grant, and one entry for every user. Each sets a quota (`MaxMachines`, `MaxLifetime`) and the boards it opens, as node selectors. A user gets the boards of their own entry on top of those of every user, and sees no other in `list_configs`. A board is offered under its `Board` name, described as `provider/board`.
 
-An agent authenticates to `/mcp` with a bearer token that resolves to a row of the `tokens` table, in one of two ways:
+An agent authenticates to `/mcp` with an access token that resolves to a row of the `tokens` table. It obtains the token by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. Any GitHub user may sign in: the first sign-in creates their `tokens` row. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
 
-- A static token, whose SHA-256 is in the row.
-- An access token obtained by signing in with GitHub ([`cmd/mcp/oauth.go`](cmd/mcp/oauth.go)). `mcp` is the OAuth authorization server the agent talks to, and GitHub only tells it who the user is. The agent discovers the endpoints from the 401 of `/mcp`, registers itself (`/oauth/register`), and sends the browser to `/oauth/authorize` with a PKCE challenge. `mcp` sends it on to GitHub, reads the user's numeric ID on the way back (`/oauth/github/callback`), and discards the GitHub token. Any GitHub user may sign in: the first sign-in creates their `tokens` row. After a click on the consent page (`/oauth/consent`), the agent gets a one-time code and redeems it at `/oauth/token` for an access token (one hour) and a refresh token (30 days, replaced at each use).
+Authorization codes are only sent to loopback URLs or to those listed in `MCP_OAUTH_REDIRECT_URIS`. A registration naming any other callback is refused whole, so the list holds every callback an agent registers, not only the one it uses:
 
-Authorization codes are only sent to loopback URLs or to those listed in `MCP_OAUTH_REDIRECT_URIS`. Registration is unauthenticated and not rate limited; the reaper deletes clients that hold no session after 30 days. A static token takes its quota from its row and may use every board of the table. Granting hardware or quota and blocking users are in the [runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks#mcp-users).
+| Agent | Callbacks | Source |
+|---|---|---|
+| Claude Code, Codex CLI, Gemini CLI, pi | loopback, nothing to list | |
+| Claude (web, desktop, mobile) | `https://claude.ai/api/mcp/auth_callback`, and the same path on `claude.com` | [Claude docs](https://claude.com/docs/connectors/building/authentication) |
+| ChatGPT | `https://chatgpt.com/connector_platform_oauth_redirect` | [OpenAI docs](https://developers.openai.com/apps-sdk/build/auth) |
+| Antigravity | `https://antigravity.google/oauth-callback`, and `https://antigravity.google.com/oauth/callback` for Remote Agents | [Antigravity docs](https://antigravity.google/docs/mcp) |
+| Cursor | `http://localhost:8787/callback` (loopback), `https://www.cursor.com/agents/mcp/oauth/callback`, `cursor://anysphere.cursor-mcp/oauth/callback` | [Cursor forum](https://forum.cursor.com/t/oauth-redirect-uri-changed-from-cursor-to-http-localhost-for-streamable-http-mcp/165019) |
+| VS Code | `http://127.0.0.1:33418/` (loopback), `https://vscode.dev/redirect`, `https://insiders.vscode.dev/redirect` | [VS Code docs](https://code.visualstudio.com/api/extension-guides/ai/mcp) |
+ Registration is unauthenticated and not rate limited; the reaper deletes clients that hold no session after 30 days. Granting hardware or quota and blocking users are in the [runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks#mcp-users).
 
 What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow one machine):
 
