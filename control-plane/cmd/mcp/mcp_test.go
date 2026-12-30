@@ -246,8 +246,8 @@ func TestMCP_ListConfigs(t *testing.T) {
 		t.Fatalf("code %s", code)
 	}
 	// The token has a grant for the restricted config.
-	if len(out.Configs) != 2 || out.Configs[0].Name != "scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 ||
-		out.Configs[1].Name != "spacemit-k3" {
+	if len(out.Configs) != 2 || out.Configs[0].Name != "scaleway/scaleway-em-rv1" || out.Configs[0].Free != 4 || out.Configs[0].Total != 4 ||
+		out.Configs[1].Name != "rise/spacemit-k3" {
 		t.Errorf("configs = %+v", out.Configs)
 	}
 }
@@ -264,7 +264,7 @@ func TestMCP_AllocateLifecycle(t *testing.T) {
 		},
 	})
 
-	params := &mcp.CallToolParams{Name: "allocate", Arguments: map[string]any{"config": "scaleway-em-rv1"}}
+	params := &mcp.CallToolParams{Name: "allocate", Arguments: map[string]any{"config": "scaleway/scaleway-em-rv1"}}
 	params.SetProgressToken("p1")
 	res, err := cs.CallTool(context.Background(), params)
 	if err != nil || res.IsError {
@@ -387,7 +387,7 @@ func TestMCP_AllocateErrors(t *testing.T) {
 		t.Errorf("unknown config: %q", code)
 	}
 	e.kube.SlotsByPool[testSel.Key()] = 0
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != codeNoCapacity {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeNoCapacity {
 		t.Errorf("no capacity: %q", code)
 	}
 	if code := call(t, cs, "status", map[string]any{"machine_id": "bogus"}, nil); code != codeNotFound {
@@ -400,7 +400,7 @@ func TestMCP_AllocateTimesOutProvisioning(t *testing.T) {
 	e.app.ReadyWait = 100 * time.Millisecond
 	cs := e.client(t, placeholderToken, nil)
 	var out AllocateOutput
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, &out); code != "" {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, &out); code != "" {
 		t.Fatalf("allocate: %s", code)
 	}
 	if out.Status != "provisioning" || out.Connection == nil || out.Connection.PrivateKey == "" {
@@ -413,11 +413,11 @@ func TestMCP_Quota(t *testing.T) {
 	e.app.ReadyWait = 10 * time.Millisecond
 	cs := e.client(t, placeholderToken, nil)
 	for i := range 2 {
-		if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != "" {
+		if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != "" {
 			t.Fatalf("allocate %d: %s", i, code)
 		}
 	}
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != codeQuotaExceeded {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeQuotaExceeded {
 		t.Errorf("third allocate: %q want quota_exceeded", code)
 	}
 }
@@ -434,7 +434,7 @@ func TestMCP_NameCollisionRetries(t *testing.T) {
 		return nil
 	}
 	cs := e.client(t, placeholderToken, nil)
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != "" {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != "" {
 		t.Fatalf("allocate: %s", code)
 	}
 	if tries != 3 {
@@ -452,7 +452,7 @@ func TestMCP_AllocatePodFailedWhileProvisioning(t *testing.T) {
 		return nil
 	}
 	cs := e.client(t, placeholderToken, nil)
-	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway-em-rv1"}, nil); code != codeNoCapacity {
+	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeNoCapacity {
 		t.Errorf("code %q want no_capacity", code)
 	}
 }

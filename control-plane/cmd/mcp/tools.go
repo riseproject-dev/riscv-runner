@@ -244,7 +244,7 @@ func (a *App) listConfigs(ctx context.Context, req *mcp.CallToolRequest, _ ListC
 			return ListConfigsOutput{}, err
 		}
 		out.Configs = append(out.Configs, ConfigInfo{
-			Name: c.Name, Description: c.Description, Free: max(capacity.Available, 0), Total: capacity.Total,
+			Name: c.Name, Description: c.Name, Free: max(capacity.Available, 0), Total: capacity.Total,
 		})
 	}
 	return out, nil

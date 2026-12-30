@@ -344,16 +344,16 @@ func TestOAuth_NewUserAndGrants(t *testing.T) {
 	}
 
 	bob := session("bob-code")
-	if got := configs(bob); !slices.Equal(got, []string{"scaleway-em-rv1"}) {
+	if got := configs(bob); !slices.Equal(got, []string{"scaleway/scaleway-em-rv1"}) {
 		t.Errorf("new user sees %v", got)
 	}
-	if code, _ := allocate(bob, "spacemit-k3"); code != codeUnknownConfig {
+	if code, _ := allocate(bob, "rise/spacemit-k3"); code != codeUnknownConfig {
 		t.Errorf("new user allocating a restricted config: %q", code)
 	}
-	if code, lifetime := allocate(bob, "scaleway-em-rv1"); code != "" || lifetime != 4*time.Hour {
+	if code, lifetime := allocate(bob, "scaleway/scaleway-em-rv1"); code != "" || lifetime != 4*time.Hour {
 		t.Errorf("new user's machine: %q, lifetime %v", code, lifetime)
 	}
-	if code, _ := allocate(bob, "scaleway-em-rv1"); code != codeQuotaExceeded {
+	if code, _ := allocate(bob, "scaleway/scaleway-em-rv1"); code != codeQuotaExceeded {
 		t.Errorf("new user's second machine: %q", code)
 	}
 	if row := e.db.TokensByGitHubID[2]; row.ID != "gh-2" || row.Description != "GitHub user bob" {
@@ -361,15 +361,15 @@ func TestOAuth_NewUserAndGrants(t *testing.T) {
 	}
 
 	alice := session("alice-code")
-	if got := configs(alice); !slices.Equal(got, []string{"scaleway-em-rv1", "spacemit-k3"}) {
+	if got := configs(alice); !slices.Equal(got, []string{"scaleway/scaleway-em-rv1", "rise/spacemit-k3"}) {
 		t.Errorf("granted user sees %v", got)
 	}
-	for _, config := range []string{"spacemit-k3", "scaleway-em-rv1"} {
+	for _, config := range []string{"rise/spacemit-k3", "scaleway/scaleway-em-rv1"} {
 		if code, _ := allocate(alice, config); code != "" {
 			t.Errorf("granted user allocating %s: %q", config, code)
 		}
 	}
-	if code, _ := allocate(alice, "scaleway-em-rv1"); code != codeQuotaExceeded {
+	if code, _ := allocate(alice, "scaleway/scaleway-em-rv1"); code != codeQuotaExceeded {
 		t.Errorf("granted user's third machine: %q", code)
 	}
 }
@@ -403,8 +403,8 @@ func TestUserConfigs_Shipped(t *testing.T) {
 	names := map[string]bool{}
 	for _, b := range internal.MCPBoards(internal.MCPUserConfigs) {
 		c := internal.MCPMachineConfigFor(b)
-		if !b.Valid() || b.Provider == "" || c.Description != b.Provider+"/"+b.Board || names[c.Name] {
-			t.Errorf("board %+v: description %q, duplicate name %v", b, c.Description, names[c.Name])
+		if !b.Valid() || b.Provider == "" || c.Name != b.Provider+"/"+b.Board || names[c.Name] {
+			t.Errorf("board %+v: name %q, duplicate %v", b, c.Name, names[c.Name])
 		}
 		names[c.Name] = true
 	}

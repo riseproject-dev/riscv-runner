@@ -117,7 +117,7 @@ claude mcp add --transport http rise-riscv <MCP_PUBLIC_URL>/mcp
 
 In Claude Code, `/mcp` then **Authenticate** opens the GitHub page, followed by a consent page served by `mcp`.
 
-Any GitHub user may sign in. Who may allocate what is one table, `MCPUserConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go). Its entry without a `UserID` applies to every user: today one machine at a time, four hours per machine, on `scaleway-em-rv1`. Every other entry grants more to one GitHub user.
+Any GitHub user may sign in. Who may allocate what is one table, `MCPUserConfigs` in [`internal/mcp.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/mcp.go). Its entry without a `UserID` applies to every user: today one machine at a time, four hours per machine, on `scaleway/scaleway-em-rv1`. Every other entry grants more to one GitHub user.
 
 **Grant a user more.** Users are named by their numeric GitHub ID, which survives a rename of the account:
 
@@ -139,12 +139,12 @@ Add the ID next to the others in [`internal/ci.go`](https://github.com/riseproje
 ```
 
 - `MaxMachines` is how many machines the user may hold at once, and `MaxLifetime` how long one machine may live. A field left out keeps the value of every user.
-- `Boards` come on top of those of every user. Each is the node selector of the machines, and is offered to the user under its `Board` name.
+- `Boards` come on top of those of every user. Each is the node selector of the machines, and is offered to the user as `provider/board`.
 - A user has at most one entry.
 
 Merge and deploy. The grant reaches the user's agent at its next request after the deploy, without signing in again. Removing the entry takes the grant back: machines the user already holds keep running until their lease ends.
 
-**Offer a new board.** List its selector in the `Boards` of the users who get it, or of every user. `list_configs` names it by its `Board` and describes it as `provider/board`. Two selectors of the same `Board` cannot both be listed: agents know a machine type by that name.
+**Offer a new board.** List its selector in the `Boards` of the users who get it, or of every user. `list_configs` names it `provider/board`.
 
 **Block a user.** This is the one change made in the database, so that it takes effect at the user's next request, without a deploy. Each stage keeps a row per user who signed in, in the `tokens` table of `mcp-prod` or `mcp-staging` (see [MCP schemas](../architecture/database#mcp-schemas)). Open a database session as in [Inspecting database state](#inspecting-database-state), then disable the row. Every agent of the user is refused, and so is signing in again. Do not delete the row: the next sign-in would create a fresh one.
 

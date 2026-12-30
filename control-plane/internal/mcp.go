@@ -67,6 +67,9 @@ var MCPUserConfigs = []MCPUserConfig{
 		MaxLifetime: 24 * time.Hour,
 		Boards: []NodeSelector{
 			{Board: BoardSpacemitK3, Provider: ProviderRISE},
+			{Board: BoardSpacemitK3, Provider: ProviderISCAS},
+			{Board: BoardSpacemitK1, Provider: ProviderISCAS},
+			{Board: BoardScalewayEMRV1, Provider: ProviderScaleway},
 		},
 	},
 	{
@@ -125,13 +128,13 @@ func mcpAppendBoards(dst, boards []NodeSelector) []NodeSelector {
 
 // MCPMachineConfig is a board as agents see it in list_configs and allocate.
 type MCPMachineConfig struct {
-	Name        string
-	Description string
-	Selector    NodeSelector
+	Name     string
+	Selector NodeSelector
 }
 
+// The provider is in the name: two providers can offer the same board.
 func MCPMachineConfigFor(sel NodeSelector) MCPMachineConfig {
-	return MCPMachineConfig{Name: sel.Board, Description: sel.Provider + "/" + sel.Board, Selector: sel}
+	return MCPMachineConfig{Name: sel.Provider + "/" + sel.Board, Selector: sel}
 }
 
 // The jumpbox's public address. One process serves both stages, each on its

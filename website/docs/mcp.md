@@ -56,7 +56,7 @@ Then sign in from the client. In Claude Code, run `/mcp`, select the server and 
 | `release` | Releases a machine. Its SSH key stops working and the machine is deleted |
 | `list_machines` | Lists the machines currently allocated by the user |
 
-The machine type offered to every user is `scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC). Other boards are granted per user: request one from the [RISE project team](https://github.com/riseproject-dev/riscv-runner/issues).
+The machine type offered to every user is `scaleway/scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC). Other boards are granted per user: request one from the [RISE project team](https://github.com/riseproject-dev/riscv-runner/issues).
 
 ## Use a machine
 
