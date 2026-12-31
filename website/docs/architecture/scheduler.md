@@ -92,7 +92,7 @@ Runner pods are created via the Kubernetes API with:
 - **Ephemeral storage:** request 40 Gi, limit 90 Gi (on `scaleway-em-*` pools only).
 - **Active deadline:** `525,600` seconds (~6 days). Patched to `1` to kill stuck pods (see Health checks).
 - **Security context:** `privileged: true`, host network. Required by the in-pod Docker daemon to program iptables and bridge devices.
-- **Environment:** `RUNNER_JITCONFIG` (base64 JIT token from GitHub), `RUNNER_WAIT_FOR_DOCKER_IN_SECONDS=60`.
+- **Environment:** `RUNNER_JITCONFIG` (base64 JIT token from GitHub), `RUNNER_WAIT_FOR_DOCKER_IN_SECONDS=60`, and `RUNNER_BOARD` and `RUNNER_TIMINGS` for the ["Set up job" step](images#set-up-job).
 - **Single container.** No init containers, no volumes. The image entrypoint launches the GitHub Actions runner directly. See [Container Images](images).
 
 ## `syncWorkersState` phases
