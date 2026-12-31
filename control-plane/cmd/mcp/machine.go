@@ -40,7 +40,9 @@ type Connection struct {
 	PublicKey   string `json:"public_key"`
 	KnownHosts  string `json:"known_hosts"`
 	SSHConfig   string `json:"ssh_config"`
-	Instruction string `json:"instructions"`
+	// SSHConfigWebSocket replaces SSHConfig on networks that only let HTTPS out.
+	SSHConfigWebSocket string `json:"ssh_config_websocket,omitempty"`
+	Instruction        string `json:"instructions"`
 }
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -96,15 +98,29 @@ func buildConnection(cfg Config, podName string, agent keyPair, hostKey string) 
 	if cfg.JBPort != 22 {
 		portFlag = " -p " + strconv.Itoa(cfg.JBPort)
 	}
-	sshConfig := fmt.Sprintf(`Host %[1]s
+	sshConfig := func(jumpOpts string) string {
+		return fmt.Sprintf(`Host %[1]s
   User %[2]s
   IdentityFile %[3]s
   IdentitiesOnly yes
   UserKnownHostsFile %[4]s
   StrictHostKeyChecking yes
   ServerAliveInterval 60
-  ProxyCommand ssh -i %[3]s -o IdentitiesOnly=yes -o UserKnownHostsFile=%[4]s -o StrictHostKeyChecking=yes%[5]s -W %%h:%%p jump@%[6]s
-`, podName, podLoginUser, keyFile, knownHostsFile, portFlag, cfg.JBHost)
+  ProxyCommand ssh -i %[3]s -o IdentitiesOnly=yes -o UserKnownHostsFile=%[4]s -o StrictHostKeyChecking=yes%[5]s%[6]s -W %%h:%%p jump@%[7]s
+`, podName, podLoginUser, keyFile, knownHostsFile, portFlag, jumpOpts, cfg.JBHost)
+	}
+	instruction := fmt.Sprintf("Write private_key to %[1]s (0600), append known_hosts to %[2]s, "+
+		"add ssh_config to ~/.ssh/config, then: ssh %[3]s", keyFile, knownHostsFile, podName)
+
+	// The jump hop keeps its host name and port, so the same known_hosts
+	// line pins the jumpbox whichever way its bytes travel.
+	sshConfigWS := ""
+	if cfg.JBWSURL != "" {
+		sshConfigWS = sshConfig(fmt.Sprintf(` -o 'ProxyCommand=websocat --binary -H="Authorization: Bearer %s" - %s'`,
+			agent.Fingerprint, cfg.JBWSURL))
+		instruction += ". If the jumpbox port is unreachable (network that only lets HTTPS out), " +
+			"install websocat and use ssh_config_websocket in place of ssh_config"
+	}
 
 	return Connection{
 		User:        podLoginUser,
@@ -114,8 +130,9 @@ func buildConnection(cfg Config, podName string, agent keyPair, hostKey string) 
 		PrivateKey:  string(agent.PrivatePEM),
 		PublicKey:   agent.Authorized,
 		KnownHosts:  kh.String(),
-		SSHConfig:   sshConfig,
-		Instruction: fmt.Sprintf("Write private_key to %[1]s (0600), append known_hosts to %[2]s, "+
-			"add ssh_config to ~/.ssh/config, then: ssh %[3]s", keyFile, knownHostsFile, podName),
+		SSHConfig:   sshConfig(""),
+
+		SSHConfigWebSocket: sshConfigWS,
+		Instruction:        instruction,
 	}
 }

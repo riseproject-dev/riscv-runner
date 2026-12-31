@@ -23,9 +23,12 @@ type Config struct {
 
 	KeyType string
 	// JBHostKeys are authorized_keys lines without comment.
-	JBHostKeys  []string
-	JBHost      string
-	JBPort      int
+	JBHostKeys []string
+	JBHost     string
+	JBPort     int
+	// JBWSURL is the jumpbox's WebSocket endpoint for this stage. Empty when
+	// the jumpbox does not serve one.
+	JBWSURL     string
 	PublicURL   string
 	RunnerImage string
 	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
@@ -81,6 +84,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	githubPrivateKey := env.Secret("MCP_GITHUB_PRIVATE_KEY")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
 	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
+	cfg.JBWSURL = env.Optional("MCP_JB_WS_URL", "")
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
 	if err := env.Err(); err != nil {
 		return Config{}, err
@@ -90,6 +94,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if !strings.HasPrefix(cfg.PublicURL, "https://") {
 		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
+	}
+	if cfg.JBWSURL != "" && !strings.HasPrefix(cfg.JBWSURL, "wss://") {
+		return Config{}, fmt.Errorf("MCP_JB_WS_URL: want a wss URL, got %q", cfg.JBWSURL)
 	}
 	var err error
 	if cfg.GitHubPrivateKey, err = jwt.ParseRSAPrivateKeyFromPEM([]byte(githubPrivateKey)); err != nil {

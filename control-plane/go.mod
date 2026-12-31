@@ -5,6 +5,7 @@ module github.com/riseproject-dev/riscv-runner/control-plane
 go 1.26.0
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/jsonschema-go v0.4.4
 	github.com/jackc/pgx/v5 v5.10.0

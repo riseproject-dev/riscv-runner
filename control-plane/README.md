@@ -113,6 +113,7 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_GITHUB_CLIENT_SECRET` | yes | Its client secret, read as a secret (see above) |
 | `MCP_GITHUB_PRIVATE_KEY` | yes | A private key of the same App (PEM), read as a secret. `mcp` uses it to ask GitHub where the App is installed |
 | `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
+| `MCP_JB_WS_URL` | no | `wss` URL of this stage's WebSocket endpoint on the jumpbox, such as `wss://<host>/ssh/prod`. When set, `allocate` also returns `ssh_config_websocket` |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
@@ -160,11 +161,14 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 | `JUMPBOX_HOST_KEYS_PEM` | yes | One or more OpenSSH PEM private keys, concatenated (any type; several during a key migration), shared by all stages. The first key of each type is served to SSH clients; all of them sign key lookups. Their public halves go in `MCP_JB_HOST_KEYS` |
 | `JUMPBOX_<STAGE>_MCP_URL` | per stage | Base URL of that stage's `mcp` |
 | `JUMPBOX_<STAGE>_LISTEN_ADDR` | no | Listen address (default `0.0.0.0:2022` for prod, `0.0.0.0:2222` for staging) |
+| `JUMPBOX_WS_LISTEN_ADDR` | no | Plain HTTP listen address of the WebSocket endpoint, which serves every stage at `/ssh/<stage>`. Unset disables it |
 | `LOGLEVEL` | no | As above |
 
 `JUMPBOX_HOST_KEYS_PEM_FILE` name files to read instead; set only one of each pair. The VM deployment uses them to read systemd credentials.
 
-`TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
+The WebSocket endpoint lets agents reach the jumpbox from networks that only let HTTPS out. It carries the same SSH connection an agent would open on the stage's port, so keys, tunnels and revocation work the same way. Pods do not use it. An upgrade request must carry the agent key's fingerprint (`Authorization: Bearer SHA256:...`), which the jumpbox looks up before it upgrades, and the SSH handshake must then use that key. The fingerprint is not a secret: it only keeps strangers away from the handshake. The listener speaks plain HTTP, so put a TLS terminator in front of it. Behind one, the per-IP rate limit and the logs see the terminator's address.
+
+`TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. `TestWebsocatInterop` does the same over the WebSocket endpoint and also needs `websocat`. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
 
 `TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise.
 

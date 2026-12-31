@@ -27,7 +27,10 @@ type Stage struct {
 type Config struct {
 	HostKeys []ssh.Signer
 	Stages   []Stage
-	LogLevel string
+	// WSListenAddr serves every stage over plain HTTP at /ssh/<stage>; TLS
+	// terminates in front. Empty disables it.
+	WSListenAddr string
+	LogLevel     string
 }
 
 var stageDefaults = []struct{ name, listen string }{
@@ -39,7 +42,7 @@ var stageDefaults = []struct{ name, listen string }{
 // JUMPBOX_<STAGE>_MCP_URL is set. Secrets can also come from files named by
 // <VAR>_FILE, such as systemd credentials mounted into the container.
 func LoadConfig(getenv func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
-	cfg := Config{LogLevel: getenv("LOGLEVEL")}
+	cfg := Config{LogLevel: getenv("LOGLEVEL"), WSListenAddr: getenv("JUMPBOX_WS_LISTEN_ADDR")}
 	for _, d := range stageDefaults {
 		prefix := "JUMPBOX_" + strings.ToUpper(d.name) + "_"
 		st := Stage{

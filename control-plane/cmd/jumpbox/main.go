@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 	"golang.org/x/crypto/ssh"
@@ -44,17 +46,41 @@ func main() {
 		}
 	}
 
-	errs := make(chan error, len(cfg.Stages))
+	var wsListener net.Listener
+	if cfg.WSListenAddr != "" {
+		if wsListener, err = net.Listen("tcp", cfg.WSListenAddr); err != nil {
+			fmt.Fprintf(os.Stderr, "listen websocket: %v\n", err)
+			os.Exit(2)
+		}
+	}
+
+	mux := http.NewServeMux()
+	errs := make(chan error, len(cfg.Stages)+1)
 	for i, st := range cfg.Stages {
 		srv := NewServer(cfg.HostKeys, NewMCPClient(st.MCPURL, st.Name, cfg.HostKeys))
 		srv.Log = slog.With("stage", st.Name)
 		srv.Log.Info("Starting jumpbox", "addr", listeners[i].Addr().String(), "mcp_url", st.MCPURL, "host_keys", fps)
+		mux.HandleFunc("GET /ssh/"+st.Name, srv.HandleWS)
 		go func() {
 			if err := srv.Serve(ctx, listeners[i]); err != nil {
 				errs <- fmt.Errorf("%s: %w", st.Name, err)
 				return
 			}
 			errs <- nil
+		}()
+	}
+
+	if wsListener != nil {
+		slog.Info("Starting WebSocket listener", "addr", wsListener.Addr().String())
+		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
+		go func() {
+			<-ctx.Done()
+			hs.Close()
+		}()
+		go func() {
+			if err := hs.Serve(wsListener); err != nil && ctx.Err() == nil {
+				errs <- fmt.Errorf("websocket: %w", err)
+			}
 		}()
 	}
 

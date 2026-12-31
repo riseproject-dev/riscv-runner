@@ -39,6 +39,7 @@ type Server struct {
 	mu      sync.Mutex
 	tunnels map[string]*ssh.ServerConn
 	live    map[*ssh.ServerConn]liveConn
+	wsConns map[string]int
 }
 
 type liveConn struct {
@@ -55,6 +56,7 @@ func NewServer(hostKeys []ssh.Signer, lookup KeyLookup) *Server {
 		limiter:          newIPLimiter(rate.Limit(2), 30),
 		tunnels:          map[string]*ssh.ServerConn{},
 		live:             map[*ssh.ServerConn]liveConn{},
+		wsConns:          map[string]int{},
 	}
 	s.sshConfig = &ssh.ServerConfig{
 		MaxAuthTries:              3,
@@ -128,14 +130,27 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			nc.Close()
 			continue
 		}
-		go s.handleConn(nc)
+		go s.handleConn(nc, "")
 	}
 }
 
-func (s *Server) handleConn(nc net.Conn) {
+// handleConn serves one SSH connection. A non-empty wantFP is the key the
+// transport already admitted, and the only one the connection may use.
+func (s *Server) handleConn(nc net.Conn, wantFP string) {
 	// x/crypto/ssh has no handshake timeout of its own.
 	nc.SetDeadline(time.Now().Add(s.HandshakeTimeout))
-	sconn, chans, reqs, err := ssh.NewServerConn(nc, s.sshConfig)
+	cfg := s.sshConfig
+	if wantFP != "" {
+		pinned := *cfg
+		pinned.PublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if ssh.FingerprintSHA256(key) != wantFP {
+				return nil, errKeyNotAllowed
+			}
+			return s.checkKey(meta, key)
+		}
+		cfg = &pinned
+	}
+	sconn, chans, reqs, err := ssh.NewServerConn(nc, cfg)
 	if err != nil {
 		s.Log.Debug("Handshake failed", "remote", nc.RemoteAddr().String(), "err", err)
 		nc.Close()

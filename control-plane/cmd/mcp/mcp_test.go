@@ -734,4 +734,24 @@ func TestBuildConnection_NonDefaultPort(t *testing.T) {
 	if c.SSHConfig != want {
 		t.Errorf("ssh_config:\n%s\nwant:\n%s", c.SSHConfig, want)
 	}
+	if c.SSHConfigWebSocket != "" || strings.Contains(c.Instruction, "websocat") {
+		t.Errorf("websocket config without MCP_JB_WS_URL: %q", c.SSHConfigWebSocket)
+	}
+}
+
+func TestBuildConnection_WebSocket(t *testing.T) {
+	kp, err := newKeyPair("rsa-2048")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{JBHost: "jb.example", JBPort: 2222, JBWSURL: "wss://jb.example/ssh/staging"}
+	c := buildConnection(cfg, "riscv-runner-mcp-abcdefghi", kp, "ssh-rsa BBBB")
+	want := ` -p 2222 -o 'ProxyCommand=websocat --binary -H="Authorization: Bearer ` + kp.Fingerprint +
+		`" - wss://jb.example/ssh/staging' -W %h:%p jump@jb.example` + "\n"
+	if !strings.HasSuffix(c.SSHConfigWebSocket, want) {
+		t.Errorf("ssh_config_websocket %q", c.SSHConfigWebSocket)
+	}
+	if strings.Contains(c.SSHConfig, "websocat") || !strings.Contains(c.Instruction, "ssh_config_websocket") {
+		t.Errorf("ssh_config %q, instructions %q", c.SSHConfig, c.Instruction)
+	}
 }

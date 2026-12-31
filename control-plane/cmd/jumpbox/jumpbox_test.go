@@ -762,8 +762,12 @@ func TestLoadConfig(t *testing.T) {
 		{Name: "prod", ListenAddr: "0.0.0.0:2022", MCPURL: "https://mcp.example"},
 		{Name: "staging", ListenAddr: "0.0.0.0:2222", MCPURL: "https://mcp-staging.example"},
 	}
-	if !slices.Equal(cfg.Stages, want) || len(cfg.HostKeys) != 1 {
+	if !slices.Equal(cfg.Stages, want) || len(cfg.HostKeys) != 1 || cfg.WSListenAddr != "" {
 		t.Fatalf("got %+v", cfg)
+	}
+	env["JUMPBOX_WS_LISTEN_ADDR"] = "127.0.0.1:8080"
+	if cfg, err := load(); err != nil || cfg.WSListenAddr != "127.0.0.1:8080" {
+		t.Fatalf("websocket listener: %+v, %v", cfg, err)
 	}
 
 	// A stage without URL and token is disabled; a half-configured one is an error.
