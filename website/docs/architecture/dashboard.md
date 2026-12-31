@@ -62,7 +62,7 @@ The scheduler deletes CI pods stranded on an unreachable node, so such a node of
 
 ## Access
 
-The dashboard reads its secrets from Scaleway Secret Manager at startup, like the other services. It has a PostgreSQL user limited to [what the pages show](database#dashboard-rights) and a kubeconfig limited to `get` and `list` on nodes, pods and events. See [Secrets](../operations/secrets).
+The dashboard reads its secrets from Scaleway Secret Manager at startup, like the other services. It uses the same PostgreSQL URL as they do, and a kubeconfig of its own limited to `get` and `list` on nodes, pods and events. See [Secrets](../operations/secrets).
 
 ## Related files
 

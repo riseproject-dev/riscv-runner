@@ -5,7 +5,7 @@ GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocati
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
 - `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods.
 - `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, its OAuth authorization server (`/oauth/*`, sign-in with GitHub), plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
-- `cmd/dashboard`: read-only pages about both workloads, without authentication: `/usage`, `/runners`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`. It has read-only PostgreSQL and Kubernetes credentials of its own.
+- `cmd/dashboard`: read-only pages about both workloads, without authentication: `/usage`, `/runners`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`. Its kubeconfig is read-only.
 - `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`, which only answers requests signed with a jumpbox host key; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
 
 Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). The same goes for `Dashboard` (`DashboardDB` in `dashboard.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
@@ -175,7 +175,7 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 
 `TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
 
-`TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise. `TestDashboardDB_Postgres` also needs `TEST_DASHBOARD_POSTGRES_URL`, the same database as a user that holds only the dashboard grants, and checks that this user can run every query of the dashboard and nothing more. It empties `staging.jobs` and `staging.workers`: use a throwaway database.
+`TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise. `TestDashboardDB_Postgres` does the same for the dashboard queries. It empties `staging.jobs` and `staging.workers`: use a throwaway database.
 
 ## Deploy
 

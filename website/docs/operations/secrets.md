@@ -23,7 +23,6 @@ What follows from this:
 - **A version left enabled is a value left valid.** Every change ends by deleting the old versions, so that each secret holds exactly one.
 - **A cold start needs Secret Manager.** If it is down, a container that starts (after a deploy, or `ghfe` scaling up from zero) fails until it is back. Running instances are not affected.
 - **The containers hold the key that deploys them.** It can read every secret of the project and change the containers. A key of their own, limited to reading Secret Manager, is not in place yet.
-- **The dashboard has a PostgreSQL user and a kubeconfig of its own**, both read-only. The user can `SELECT` what the pages show ([Dashboard rights](../architecture/database#dashboard-rights)). `gh-dashboard` can `get` and `list` nodes, pods and events.
 - **Deploys are rolling.** Scaleway starts the new instance, sends it traffic once it answers `/health`, then stops the old one. `scheduler` and `mcp` briefly run two instances.
 
 ## Inventory
@@ -36,10 +35,9 @@ Read by the services at startup:
 | Trace secret | `rise-riscv-runner-trace-api-secret` (`892d2e8c-8e73-4d55-abdd-df4f87198c01`) | `ghfe`, `trace_installation.py` | a random value |
 | Org App private key | `rise-riscv-runner-ghapp-org-private-key` (`a535d471-0ffd-4c6b-9543-838d9f199496`) | `ghfe`, `scheduler` | GitHub |
 | Personal App private key | `rise-riscv-runner-ghapp-personal-private-key` (`8d918f43-78e0-4aca-a1dd-2b566257bd5e`) | `ghfe`, `scheduler` | GitHub |
-| PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp` | Scaleway Managed Database |
+| PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp`, `dashboard` | Scaleway Managed Database |
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
-| Dashboard PostgreSQL URL | `rise-riscv-runner-dashboard-postgres-url` (`TODO`) | `dashboard` | Scaleway Managed Database |
 | `gh-dashboard` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-dashboard` (`79ddfd5f-7ca0-433b-82a1-17e29dca069c`) | staging `dashboard` | the staging cluster |
 | `gh-dashboard` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-dashboard` (`e78500e0-1af2-4a43-bb25-67c9fc2a00b0`) | prod `dashboard` | the prod cluster |
 | MCP sign-in client secret | `rise-riscv-runner-mcp-github-client-secret` (`b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c`) | `mcp` | GitHub (the MCP sign-in App) |
@@ -119,8 +117,6 @@ Then open [the workflow's runs](https://github.com/riseproject-dev/riscv-runner/
 A PostgreSQL user has one password, so the change creates a new user (`app-<UTC date>`) next to the old one, then deletes the old one. The users own nothing: their rights come from the `app_owner` role, which owns every table. Only one change per day is possible, because the name is taken after that.
 
 The database only accepts connections from the private network, so `psql` runs on the prod control plane.
-
-The dashboard has a user of its own: see [Dashboard user](#dashboard-user).
 
 1. Choose the name of the new user. It prints the name:
 
@@ -243,73 +239,6 @@ The dashboard has a user of its own: see [Dashboard user](#dashboard-user).
     ```bash
     scw secret version delete 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=<number> region=fr-par
     ```
-
-### Dashboard user
-
-Do this in the terminal of the section above, or run its steps 2 and 6 first: it needs `$CP` and a fresh `admin.password`. The rights come from the `dashboard_reader` role, so the new user needs nothing else.
-
-If there is no current user to replace, skip steps 6 and 7, and change these:
-
-- The secret does not exist: create it with `scw secret secret create name=rise-riscv-runner-dashboard-postgres-url project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par`, and put its ID in `serverless.yml` (`dashboard-postgres-url`).
-- It has no usable version: in step 1, set `DASH_SECRET` only, then `cp pg-url.old dash-url.old`. `pg-url.old` comes from step 3 of the section above.
-- The role does not exist: create it and give it its rights ([Dashboard rights](../architecture/database#dashboard-rights)) before step 3.
-
-1. Find the secret, and save the current URL. The last command prints the name of the old user:
-
-   ```bash
-   DASH_SECRET=$(scw secret secret list name=rise-riscv-runner-dashboard-postgres-url region=fr-par -o json | jq -er '.[0].id'); echo $DASH_SECRET
-   scw secret version access $DASH_SECRET revision=latest_enabled raw=true region=fr-par > dash-url.old
-   OLD_DASH_USER=$(sed -E 's|.*//([^:]+):.*|\1|' dash-url.old); echo $OLD_DASH_USER
-   ```
-
-2. Create the new user. Do not use `scw rdb privilege set`: it grants more than the dashboard may have:
-
-   ```bash
-   NEW_DASH_USER=dashboard-$(date -u +%Y%m%d); echo $NEW_DASH_USER
-   echo "$(openssl rand -hex 24)-Aa1" > dash.password
-   scw rdb user create instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=$NEW_DASH_USER password="$(cat dash.password)" is-admin=false
-   ```
-
-3. Open a database session as the admin, with the password that `cat admin.password` prints:
-
-   ```bash
-   ssh -t root@$CP psql -h 172.16.16.38 -U riscv-runner-admin rdb
-   ```
-
-   Make the new user a member of `dashboard_reader`. Replace the name with the one step 2 printed:
-
-   ```sql
-   GRANT dashboard_reader TO "dashboard-20270131";
-   \q
-   ```
-
-4. Write the new URL, then check it. The first query must print a number, the second must answer `permission denied`:
-
-   ```bash
-   sed -E "s|//[^@]+@|//$NEW_DASH_USER:$(cat dash.password)@|" dash-url.old > dash-url.new
-   ssh root@$CP 'psql "$(cat)" -c "SELECT count(*) FROM prod.jobs"' < dash-url.new
-   ssh root@$CP 'psql "$(cat)" -c "SELECT pod_token_hash FROM \"mcp-prod\".machines LIMIT 1"' < dash-url.new
-   ```
-
-5. Store it, then [deploy](#deploy):
-
-   ```bash
-   scw secret version create $DASH_SECRET data=@dash-url.new region=fr-par
-   ```
-
-6. Delete the old user, and check that its URL is refused. The last command must print an authentication error:
-
-   ```bash
-   scw rdb user delete instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=$OLD_DASH_USER
-   ssh root@$CP 'psql "$(cat)" -c "SELECT 1"' < dash-url.old
-   ```
-
-7. Delete the old version from Secret Manager. List the versions, then delete every revision except the highest one:
-
-   ```bash
-   scw secret version list $DASH_SECRET region=fr-par
-   scw secret version delete $DASH_SECRET revision=<number> region=fr-par
-   ```
 
 ## Kubernetes
 

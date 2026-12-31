@@ -245,30 +245,6 @@ CREATE INDEX CONCURRENTLY idx_workers_node  ON prod.workers (k8s_node, created_a
 CREATE INDEX CONCURRENTLY idx_jobs_pod      ON prod.jobs (k8s_pod);
 ```
 
-## Dashboard rights
-
-The dashboard connects as a user of its own, a member of the `dashboard_reader` role. The role can read what the public pages show and nothing else: no key, no token hash, no OAuth table, no webhook payload. An admin creates the role:
-
-```sql
-CREATE ROLE dashboard_reader NOLOGIN;
-GRANT CONNECT ON DATABASE rdb TO dashboard_reader;
-```
-
-The owner of the tables gives it its rights, once per stage (replace `prod` with `staging`):
-
-```sql
-SET ROLE app_owner;
-
-GRANT USAGE ON SCHEMA prod, "mcp-prod" TO dashboard_reader;
-GRANT SELECT ON prod.jobs, prod.workers TO dashboard_reader;
-GRANT SELECT (id, github_id, description) ON "mcp-prod".tokens TO dashboard_reader;
-GRANT SELECT (pod_name, token_id, config, status, k8s_node, created_at, ready_at, tunnel_seen_at,
-              lease_deadline, hard_deadline, finished_at, finish_reason)
-  ON "mcp-prod".machines TO dashboard_reader;
-```
-
-A column added to a page later needs its own `GRANT` when it is in `machines` or `tokens`.
-
 ## Demand matching query
 
 The scheduler's `demandMatch` reduces to two `COUNT`s keyed by `(entity_id, job_labels)`. `job_labels` is the JSONB array sorted at write time, so equality matches without normalisation at read time.

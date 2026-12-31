@@ -43,7 +43,6 @@ custom:
     trace-api-secret: "892d2e8c-8e73-4d55-abdd-df4f87198c01" # rise-riscv-runner-trace-api-secret
     mcp-github-client-secret: "b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c" # rise-riscv-runner-mcp-github-client-secret
     mcp-github-private-key: "e122bff2-8276-48ce-8657-4ae42e840d1f" # rise-riscv-runner-mcp-github-private-key
-    dashboard-postgres-url: "TODO" # rise-riscv-runner-dashboard-postgres-url
   # containers
   containers:
     ghfe:
@@ -143,7 +142,7 @@ custom:
         PROD: ${self:custom.${self:provider.stage}.prod}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
         K8S_KUBECONFIG_SECRET_ID: ${self:custom.${self:provider.stage}.dashboard-kubeconfig-secret-id}
-        POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.dashboard-postgres-url}
+        POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.postgres-url}
       healthCheck:
         type: http
         httpPath: /health

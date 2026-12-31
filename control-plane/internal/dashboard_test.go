@@ -32,16 +32,14 @@ func TestMCPConfigSelector(t *testing.T) {
 	}
 }
 
-// TestDashboardDB_Postgres runs every dashboard query as the user of
-// TEST_DASHBOARD_POSTGRES_URL, which should hold only the grants of
-// website/docs/architecture/database.md. TEST_POSTGRES_URL writes the rows.
+// TestDashboardDB_Postgres runs against the database of TestMCPDB_Postgres.
 func TestDashboardDB_Postgres(t *testing.T) {
-	owner, reader := os.Getenv("TEST_POSTGRES_URL"), os.Getenv("TEST_DASHBOARD_POSTGRES_URL")
-	if owner == "" || reader == "" {
-		t.Skip("TEST_POSTGRES_URL or TEST_DASHBOARD_POSTGRES_URL not set")
+	url := os.Getenv("TEST_POSTGRES_URL")
+	if url == "" {
+		t.Skip("TEST_POSTGRES_URL not set")
 	}
 	ctx := context.Background()
-	cfg := Config{PostgresURL: owner}
+	cfg := Config{PostgresURL: url}
 	cfg.ApplyStage()
 	pool, err := openPool(ctx, cfg, cfg.PostgresSchema, MCPSchema(cfg.PostgresSchema))
 	if err != nil {
@@ -81,7 +79,6 @@ func TestDashboardDB_Postgres(t *testing.T) {
 		t.Errorf("new refusal: %+v ok=%v err=%v", m, ok, err)
 	}
 
-	cfg.PostgresURL = reader
 	db, err := OpenDashboardDB(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -121,15 +118,5 @@ func TestDashboardDB_Postgres(t *testing.T) {
 	}
 	if runs, err := db.GetNodeRuns(ctx, "n1", now.Add(-90*time.Minute), 1); err != nil || len(runs) != 1 {
 		t.Errorf("limited runs: %+v %v", runs, err)
-	}
-
-	d := db.(*pgDashboardDB)
-	for _, q := range []string{
-		`UPDATE jobs SET status = 'failed'`, `DELETE FROM machines`, `SELECT pod_token_hash FROM machines`,
-		`SELECT agent_public_key FROM machines`, `SELECT 1 FROM oauth_grants`, `SELECT 1 FROM installation_events`,
-	} {
-		if _, err := d.pool.Exec(ctx, q); err == nil || !strings.Contains(err.Error(), "permission denied") {
-			t.Errorf("%s: err = %v, want permission denied", q, err)
-		}
 	}
 }
