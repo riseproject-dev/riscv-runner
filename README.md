@@ -28,7 +28,7 @@ This is a monorepo containing every component of the service.
 | Path | Component | Component README |
 |------|-----------|------------------|
 | [`website/`](website) | Jekyll documentation site, deployed to [riscv-runners.riseproject.dev](https://riscv-runners.riseproject.dev/) | [`website/CLAUDE.md`](website/CLAUDE.md) |
-| [`control-plane/`](control-plane) | GitHub App webhook handler (`ghfe`) and demand-matching scheduler (Go) | [`control-plane/README.md`](control-plane/README.md) |
+| [`control-plane/`](control-plane) | GitHub App webhook handler (`ghfe`), demand-matching scheduler, MCP allocation service and dashboard (Go) | [`control-plane/README.md`](control-plane/README.md) |
 | [`runner/images/`](runner/images) | Runner container images (Ubuntu + the standard CI tool set) for the CI and MCP workloads, built on `linux/riscv64` | [`runner/images/README.md`](runner/images/README.md) |
 | [`runner/device-plugin/`](runner/device-plugin) | Kubernetes device plugin: node labelling and exclusive-access scheduling for RISC-V nodes (Go) | [`runner/device-plugin/README.md`](runner/device-plugin/README.md) |
 | [`scripts/`](scripts) | Operator scripts (Scaleway provisioning, runner health probe, install-trace CLI, version sync) | — |
@@ -44,7 +44,7 @@ Each component has its own workflow under `.github/workflows/`, scoped by `paths
 | Workflow | Triggers | What it does |
 |----------|----------|--------------|
 | [`deploy-website.yml`](.github/workflows/deploy-website.yml) | `website/**`, manual | Build and deploy the Jekyll site to GitHub Pages |
-| [`deploy-control-plane.yml`](.github/workflows/deploy-control-plane.yml) | `control-plane/**`, manual | Test, build, push, deploy `ghfe`+`scheduler` to Scaleway (staging then prod with approval) |
+| [`deploy-control-plane.yml`](.github/workflows/deploy-control-plane.yml) | `control-plane/**`, manual | Test, build, push, deploy `ghfe`, `scheduler`, `mcp` and `dashboard` to Scaleway (staging then prod with approval) |
 | [`deploy-runner.yml`](.github/workflows/deploy-runner.yml) | `runner/**`, daily at 06:00 UTC, manual | Build the runner image on RISC-V hardware plus both DaemonSet images, push, smoke-test the Ubuntu 24.04 image, retag for staging then prod, roll out across the cluster |
 | [`update-images-versions-map.yml`](.github/workflows/update-images-versions-map.yml) | weekly cron, manual | Run `scripts/update-versions.py` and open a draft PR if pinned versions changed |
 
@@ -52,7 +52,7 @@ Each component has its own workflow under `.github/workflows/`, scoped by `paths
 
 ### `control-plane/`
 
-Two Go binaries deployed together as Scaleway Container Functions: `ghfe` (webhook handler, no GitHub API or k8s calls, just signature validation, label routing, and PostgreSQL writes) and `scheduler` (5-phase reconciler under `LOCK TABLE workers`, demand-matching, pod provisioning, plus read-only HTML dashboards at `/usage`, `/history`, `/workers`). PostgreSQL is the state store, woken by `LISTEN/NOTIFY` to avoid polling.
+Go binaries deployed together as Scaleway Container Functions, among them `ghfe` (webhook handler, no GitHub API or k8s calls, just signature validation, label routing, and PostgreSQL writes), `scheduler` (5-phase reconciler under `LOCK TABLE workers`, demand-matching, pod provisioning) and `dashboard` (public read-only pages at `/usage`, `/runners`, `/jobs`, `/workers`). PostgreSQL is the state store, woken by `LISTEN/NOTIFY` to avoid polling.
 
 Full reference: [Architecture — Webhook Handler](https://riscv-runners.riseproject.dev/docs/architecture/ghfe) and [Scheduler](https://riscv-runners.riseproject.dev/docs/architecture/scheduler).
 

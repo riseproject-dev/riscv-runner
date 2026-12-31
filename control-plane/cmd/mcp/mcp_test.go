@@ -391,6 +391,9 @@ func TestMCP_AllocateErrors(t *testing.T) {
 	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeNoCapacity {
 		t.Errorf("no capacity: %q", code)
 	}
+	if got := e.refusals(); len(got) != 1 || got[0] != internal.MCPFinishNoCapacity {
+		t.Errorf("refusals = %v", got)
+	}
 	if code := call(t, cs, "status", map[string]any{"machine_id": "bogus"}, nil); code != codeNotFound {
 		t.Errorf("bogus id: %q", code)
 	}
@@ -421,6 +424,20 @@ func TestMCP_Quota(t *testing.T) {
 	if code := call(t, cs, "allocate", map[string]any{"config": "scaleway/scaleway-em-rv1"}, nil); code != codeQuotaExceeded {
 		t.Errorf("third allocate: %q want quota_exceeded", code)
 	}
+	if got := e.refusals(); len(got) != 1 || got[0] != internal.MCPFinishQuota {
+		t.Errorf("refusals = %v", got)
+	}
+}
+
+// refusals lists the reasons of the machines that never had keys.
+func (e *testEnv) refusals() []internal.MCPFinishReason {
+	var out []internal.MCPFinishReason
+	for _, m := range e.db.Machines {
+		if m.AgentKeyFP == "" && m.Status == internal.MCPMachineFailed {
+			out = append(out, *m.FinishReason)
+		}
+	}
+	return out
 }
 
 func TestMCP_NameCollisionRetries(t *testing.T) {

@@ -49,10 +49,14 @@ scw secret version create 04c93d80-9ae9-4269-a089-f471dc88e5a5 data=@$T/gh-app d
 ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-deploy.conf > $T/gh-deploy
 scw secret version create a37829b7-3482-4615-86a2-745c8d740aab data=@$T/gh-deploy disable-previous=true region=fr-par
 
+ssh root@$HOST cat /etc/kubernetes/kubeconfig-gh-dashboard.conf > $T/gh-dashboard
+DASHBOARD_SECRET=$(scw secret secret list name=rise-riscv-runner-kubeconfig-gh-dashboard region=fr-par -o json | jq -er '.[0].id')
+scw secret version create $DASHBOARD_SECRET data=@$T/gh-dashboard disable-previous=true region=fr-par
+
 rm -rf $T
 ```
 
-`gh-app` is the kubeconfig used at runtime by the `scheduler` and `mcp` containers; it has `edit` access plus node list permission. They read it from Scaleway Secret Manager at startup, so deploy the control plane after storing it. `gh-deploy` is used by CI (`deploy-runner.yml`); it has cluster-admin. The [Secrets](secrets#inventory) page lists the secret IDs of both clusters.
+`gh-app` is the kubeconfig used at runtime by the `scheduler` and `mcp` containers; it has `edit` access plus node list permission. They read it from Scaleway Secret Manager at startup, so deploy the control plane after storing it. `gh-deploy` is used by CI (`deploy-runner.yml`); it has cluster-admin. `gh-dashboard` is read-only, and the deploy gives it to the `dashboard` container. The [Secrets](secrets#inventory) page lists the secret IDs of both clusters.
 
 ## After provisioning
 
@@ -91,12 +95,13 @@ That query should return nothing. The device plugin patches only the `board` key
 
 ## Kubernetes RBAC
 
-RBAC is configured automatically by `scw.py control-plane create`. Two user identities matter:
+RBAC is configured automatically by `scw.py control-plane create`. Three user identities matter:
 
 - **`gh-app`**: used by the `scheduler` and `mcp` containers. `edit` access plus `nodes: list` for capacity checks. Stored in Scaleway Secret Manager.
+- **`gh-dashboard`**: used by the `dashboard` container. `get` and `list` on nodes, pods and events, nothing else. Stored in Scaleway Secret Manager.
 - **`gh-deploy`**: used by CI. `cluster-admin`. Stored in Scaleway Secret Manager.
 
-Changing either one is covered in [Secrets](secrets#kubernetes).
+Changing any of them is covered in [Secrets](secrets#kubernetes).
 
 The device plugin has a ServiceAccount in `kube-system` with a ClusterRole granting `nodes: get, patch` (for labelling) and talks to the local kubelet via a Unix socket (no additional RBAC needed for device plugin registration).
 

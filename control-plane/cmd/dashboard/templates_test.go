@@ -17,7 +17,7 @@ import (
 // produces text for both shapes — v1 has no reason line, v2 includes reason,
 // pod_reason/message, container exit codes/logs, events.
 func TestRenderWorker_RendersV1AndV2FailureInfo(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 
 	v1 := json.RawMessage(`{"version":1,"message":"old"}`)
 	w := internal.Worker{
@@ -86,7 +86,7 @@ func TestRenderJob_AllShapes(t *testing.T) {
 
 // TestRenderLiveEvents covers the three branches: error, none, formatted.
 func TestRenderLiveEvents(t *testing.T) {
-	app, _, _, kube := schedTestApp()
+	app, _, kube := dashTestApp()
 
 	// Error branch
 	kube.OnGetPodEvents = func(string) ([]internal.PodEvent, error) { return nil, errBoom }

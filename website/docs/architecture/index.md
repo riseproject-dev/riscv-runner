@@ -12,7 +12,7 @@ has_children: true
 
 | Directory | Language | Role |
 |-----------|----------|------|
-| [`control-plane/`](https://github.com/riseproject-dev/riscv-runner/tree/main/control-plane) | Go | Webhook handler (`ghfe`), scheduler, GitHub API integration |
+| [`control-plane/`](https://github.com/riseproject-dev/riscv-runner/tree/main/control-plane) | Go | Webhook handler (`ghfe`), scheduler, MCP allocation service, dashboard, GitHub API integration |
 | [`runner/device-plugin/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/device-plugin) | Go | Kubernetes device plugin (node labelling + exclusive scheduling) |
 | [`runner/images/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/images) | Dockerfile | Runner image (Ubuntu + tools) |
 
@@ -74,8 +74,9 @@ sequenceDiagram
 ## Components
 
 - [Webhook Handler](ghfe): request validation, label matching, PostgreSQL writes.
-- [Scheduler](scheduler): reconciliation loop, demand matching, pod lifecycle, dashboards.
+- [Scheduler](scheduler): reconciliation loop, demand matching, pod lifecycle.
 - [Kubernetes Infrastructure](kubernetes): device plugin, board labelling, scheduling.
 - [Container Images](images): runner image and build pipeline.
 - [Database Schema](database): jobs, workers, installation events.
 - [Installation Event Log](installation-events): audit trail and trace endpoints.
+- [Dashboard](dashboard): public read-only pages about runners, jobs and machines.

@@ -111,6 +111,8 @@ A pull request from a fork runs without the `id-token: write` permission, so it 
 
 The machine type offered to every user is `scaleway/scaleway-em-rv1`: Scaleway Elastic Metal RV1 (T-Head TH1520, 4 cores, RV64GC). Other boards are granted per user: request one from the [RISE project team](https://github.com/riseproject-dev/riscv-runner/issues).
 
+The service has a public dashboard without authentication. It shows each allocated machine with the GitHub login of its user, its node, its state and its deadlines. It never shows keys, tokens or addresses.
+
 ## Use a machine
 
 Ask the agent for a RISC-V machine. It calls `list_configs`, then `allocate`, and sets up SSH from the result.

@@ -20,6 +20,10 @@ var statusColors = map[string]string{
 	"running":   "#2563eb",
 	"completed": "#16a34a",
 	"failed":    "#d90606",
+
+	"provisioning": "#ccc504",
+	"ready":        "#2563eb",
+	"finished":     "#16a34a",
 }
 
 // conclusionColors covers GitHub's terminal job outcomes.
@@ -94,26 +98,29 @@ func formatLabels(raw json.RawMessage) string {
 
 func renderJob(j internal.Job) string {
 	status := formatStatus(j.Status) + formatConclusion(j.JobConclusion)
-	repo := html.EscapeString(j.RepoFullName)
-	htmlURL := ""
-	if j.HTMLURL != nil {
-		htmlURL = *j.HTMLURL
-	}
 	labels := formatLabels(j.JobLabels)
 	pod := "(unknown pod)"
 	if j.K8sPod != nil && *j.K8sPod != "" {
 		pod = html.EscapeString(*j.K8sPod)
 	}
-	link := fmt.Sprintf("%s#%d", repo, j.JobID)
-	if htmlURL != "" {
-		link = fmt.Sprintf(`<a href="%s">%s#%d</a>`, html.EscapeString(htmlURL), repo, j.JobID)
-	}
 	parts := []string{status, formatTimestamp(j.CreatedAt)}
 	if d := formatJobDuration(j); d != "" {
 		parts = append(parts, d)
 	}
-	parts = append(parts, labels, pod, link)
-	line := strings.Join(parts, "  ")
+	parts = append(parts, labels, pod, renderJobTitle(j))
+	return strings.Join(parts, "  ")
+}
+
+func jobLink(j internal.Job) string {
+	label := fmt.Sprintf("%s#%d", html.EscapeString(j.RepoFullName), j.JobID)
+	if j.HTMLURL == nil || *j.HTMLURL == "" {
+		return label
+	}
+	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(*j.HTMLURL), label)
+}
+
+func renderJobTitle(j internal.Job) string {
+	line := jobLink(j)
 	if j.JobName != nil && *j.JobName != "" {
 		line += " — " + html.EscapeString(*j.JobName)
 	}
@@ -128,7 +135,7 @@ func (a *App) renderWorker(r *http.Request, w internal.Worker, skipK8sLogs bool)
 	labels := formatLabels(w.JobLabels)
 	node := "(unknown node)"
 	if w.K8sNode != nil && *w.K8sNode != "" {
-		node = html.EscapeString(*w.K8sNode)
+		node = nodeLink(*w.K8sNode)
 	}
 	lines := []string{fmt.Sprintf("%s  %s  %s  %s  (node: %s)",
 		status, formatTimestamp(w.CreatedAt), labels, html.EscapeString(w.PodName), node)}

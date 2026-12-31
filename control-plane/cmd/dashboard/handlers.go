@@ -7,13 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
 
 func (a *App) Routes() *http.ServeMux {
@@ -29,7 +27,15 @@ func (a *App) Routes() *http.ServeMux {
 	mux.HandleFunc("GET /workers.json", a.handleWorkers)
 	mux.HandleFunc("GET /stats/weekly-usage", a.handleStatsWeeklyUsage)
 	mux.HandleFunc("GET /stats/weekly-usage.csv", a.handleStatsWeeklyUsage)
+	mux.HandleFunc("GET /runners", a.handleRunners)
+	mux.HandleFunc("GET /runners.json", a.handleRunners)
+	mux.HandleFunc("GET /runners/{node}", a.handleRunner)
 	return mux
+}
+
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("Request failed", "path", r.URL.Path, "err", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -45,93 +51,6 @@ func wantsCSV(r *http.Request) bool {
 	return strings.HasSuffix(r.URL.Path, ".csv")
 }
 
-// --- /usage ---
-
-func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
-	jobs, workers, err := a.DB.GetActiveJobsAndWorkers(r.Context())
-	if err != nil {
-		http.Error(w, "internal error", 500)
-		return
-	}
-	if wantsJSON(r) {
-		writeJSON(w, map[string]any{"jobs": jobs, "workers": workers})
-		return
-	}
-	// HTML view, grouped by (entity_id, job_labels)
-	type group struct {
-		EntityName  string
-		K8sSelector string
-		Jobs        []internal.Job
-		Workers     []internal.Worker
-	}
-	type key struct {
-		EntityID int64
-		Labels   string
-	}
-	groups := map[key]*group{}
-	for _, j := range jobs {
-		k := key{j.EntityID, string(j.JobLabels)}
-		g, ok := groups[k]
-		if !ok {
-			g = &group{EntityName: j.EntityName, K8sSelector: j.Selector().Key()}
-			groups[k] = g
-		}
-		g.Jobs = append(g.Jobs, j)
-	}
-	for _, wkr := range workers {
-		k := key{wkr.EntityID, string(wkr.JobLabels)}
-		g, ok := groups[k]
-		if !ok {
-			g = &group{EntityName: wkr.EntityName, K8sSelector: wkr.Selector().Key()}
-			groups[k] = g
-		}
-		g.Workers = append(g.Workers, wkr)
-	}
-
-	keys := make([]key, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].EntityID != keys[j].EntityID {
-			return keys[i].EntityID < keys[j].EntityID
-		}
-		return keys[i].Labels < keys[j].Labels
-	})
-
-	var lines []string
-	for _, k := range keys {
-		g := groups[k]
-		labelsDisplay := formatLabelsRaw(k.Labels)
-		lines = append(lines, fmt.Sprintf("=== %s / %s (%s) ===",
-			html.EscapeString(g.EntityName), labelsDisplay, html.EscapeString(g.K8sSelector)))
-		if len(g.Jobs) > 0 {
-			lines = append(lines, fmt.Sprintf("  Jobs (%d):", len(g.Jobs)))
-			sort.Slice(g.Jobs, func(i, j int) bool { return g.Jobs[i].CreatedAt.Before(g.Jobs[j].CreatedAt) })
-			for _, j := range g.Jobs {
-				lines = append(lines, "    - "+renderJob(j))
-			}
-		} else {
-			lines = append(lines, "  Jobs: none")
-		}
-		if len(g.Workers) > 0 {
-			lines = append(lines, fmt.Sprintf("  Workers (%d):", len(g.Workers)))
-			sort.Slice(g.Workers, func(i, j int) bool { return g.Workers[i].CreatedAt.Before(g.Workers[j].CreatedAt) })
-			for _, wkr := range g.Workers {
-				rendered := a.renderWorker(r, wkr, true)
-				lines = append(lines, "    - "+strings.Join(rendered, "\n      "))
-			}
-		} else {
-			lines = append(lines, "  Workers: none")
-		}
-		lines = append(lines, "")
-	}
-	if len(lines) == 0 {
-		lines = []string{"No active pools."}
-	}
-	a.writePre(w, "Usage", lines)
-}
-
 // --- /history and /jobs ---
 
 func (a *App) handleJobs(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +61,7 @@ func (a *App) handleJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs, total, err := a.DB.GetAllJobs(r.Context(), start, end, page, perPage)
 	if err != nil {
-		http.Error(w, "internal error", 500)
+		internalError(w, r, err)
 		return
 	}
 	if wantsJSON(r) {
@@ -170,7 +89,7 @@ func (a *App) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	}
 	workers, total, err := a.DB.GetAllWorkers(r.Context(), start, end, page, perPage)
 	if err != nil {
-		http.Error(w, "internal error", 500)
+		internalError(w, r, err)
 		return
 	}
 	if wantsJSON(r) {
@@ -193,7 +112,7 @@ func (a *App) handleWorkers(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleStatsWeeklyUsage(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.DB.GetWeeklyEntityUsage(r.Context())
 	if err != nil {
-		http.Error(w, "internal error", 500)
+		internalError(w, r, err)
 		return
 	}
 	if wantsCSV(r) {

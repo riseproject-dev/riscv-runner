@@ -10,15 +10,168 @@ Day-to-day operational tasks for the service.
 
 ## Inspecting live state
 
-The scheduler exposes read-only HTML dashboards over the public function URL:
+The [dashboard](../architecture/dashboard) serves read-only pages over its public function URL:
 
-- `/usage` — active jobs and workers grouped by `(entity_id, labels)`. Useful for "is anything currently running".
-- `/jobs` (alias `/history`) — paginated job history with status filtering.
-- `/workers` — paginated worker history including `failure_info` for failed pods.
+- `/usage`: active CI jobs and workers and MCP machines, grouped by user. Useful for "is anything currently running".
+- `/runners`: every RISC-V node, with what it is doing. Nodes with a problem come first.
+- `/runners/<node>`: one node, with its current pod, its last 7 days and its last 50 runs.
+- `/jobs` (alias `/history`): paginated job history with status filtering.
+- `/workers`: paginated worker history including `failure_info` for failed pods.
+- `/stats/weekly-usage`: CI usage per week.
 
-Each page has a `.json` variant returning paginated JSON with a GitHub-style `Link` header. Query params: `start`, `end` (`YYYY-MM-DD` or `-Xd`), `page`, `per_page` (default 100).
+The same paths on the scheduler URL redirect to it.
+
+Each page has a `.json` variant (`.csv` for the weekly usage). `/jobs.json` and `/workers.json` are paginated, with a GitHub-style `Link` header. Query params: `start`, `end` (`YYYY-MM-DD` or `-Xd`), `page`, `per_page` (default 100).
 
 Each job line in the HTML views renders as `[status][conclusion]  recorded_at  (duration)  labels  pod  link — job_name`. The conclusion bracket and duration are populated from `job_conclusion` / `job_started_at` / `job_completed_at`, which come from the GitHub `workflow_job` payload. `(running 12m)` appears when the job has started but is not yet finished; old rows that pre-date the timing columns omit the duration. The trailing `— job_name` is the workflow step name (e.g. `ubuntu-cpu-riscv64-native`).
+
+## Setting up the dashboard
+
+The dashboard needs a database migration and two read-only credentials before its first deploy. Without the credentials, the deploy job stops before it changes any container. Without the migration, `/runners` is slow and refused MCP allocations are not recorded.
+
+Prepare a terminal as described in [Before you start](secrets#before-you-start), then do every step.
+
+1. Find the prod control plane, which can reach the database. It prints an IP address:
+
+   ```bash
+   CP=$(scw instance server list zone=fr-par-2 name=riscv-runner-control-plane-0 -o json | jq -r '.[0].public_ip.address'); echo $CP
+   ```
+
+2. Open a database session as the current user of the services:
+
+   ```bash
+   scw secret version access 8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a revision=latest_enabled raw=true region=fr-par > pg-url
+   ssh -t root@$CP "psql '$(cat pg-url)'"
+   ```
+
+   Run the migration of [Database Schema](../architecture/database#mcp-schemas) for `staging` and `mcp-staging`, then for `prod` and `mcp-prod`, and leave with `\q`. The running services keep working on the migrated schema.
+
+3. Create the PostgreSQL user of the dashboard, and give the admin user a fresh password:
+
+   ```bash
+   DASH_USER=dashboard-$(date -u +%Y%m%d); echo $DASH_USER
+   echo "$(openssl rand -hex 24)-Aa1" > dash.password
+   scw rdb user create instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=$DASH_USER password="$(cat dash.password)" is-admin=false
+   echo "$(openssl rand -hex 24)-Aa1" > admin.password
+   scw rdb user update instance-id=218abfc6-35d1-4f57-a3f4-77b90562ba43 name=riscv-runner-admin password="$(cat admin.password)"
+   scw rdb instance wait 218abfc6-35d1-4f57-a3f4-77b90562ba43
+   cat admin.password
+   ```
+
+   Do not use `scw rdb privilege set` for this user: it grants more than the dashboard may have.
+
+4. Open a database session as the admin, with the password that step 3 printed:
+
+   ```bash
+   ssh -t root@$CP psql -h 172.16.16.38 -U riscv-runner-admin rdb
+   ```
+
+   Create the role that carries the rights. Replace the user name with the one step 3 printed:
+
+   ```sql
+   CREATE ROLE dashboard_reader NOLOGIN;
+   GRANT CONNECT ON DATABASE rdb TO dashboard_reader;
+   GRANT dashboard_reader TO "dashboard-20270131";
+   \q
+   ```
+
+5. Open a session as in step 2, and run the grants of [Dashboard rights](../architecture/database#dashboard-rights) for both stages.
+
+6. Write the URL of the dashboard, and check it. The first query must print a number, the second must answer `permission denied`:
+
+   ```bash
+   sed -E "s|//[^@]+@|//$DASH_USER:$(cat dash.password)@|" pg-url > dash-url
+   ssh root@$CP 'psql "$(cat)" -c "SELECT count(*) FROM prod.jobs"' < dash-url
+   ssh root@$CP 'psql "$(cat)" -c "SELECT pod_token_hash FROM \"mcp-prod\".machines LIMIT 1"' < dash-url
+   ```
+
+7. Store it. Both stages use the same URL:
+
+   ```bash
+   ID=$(scw secret secret create name=rise-riscv-runner-dashboard-postgres-url project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par -o json | jq -er .id); echo $ID
+   scw secret version create $ID data=@dash-url region=fr-par
+   ```
+
+8. Create the Kubernetes user, once per cluster. A cluster created by a `scw.py` that already knows `gh-dashboard` has its rights: skip the first two commands below. Choose the staging cluster:
+
+   ```bash
+   CP_NAME=riscv-runner-control-plane-staging-0
+   NAME=rise-riscv-runner-kubeconfig-staging-gh-dashboard
+   ```
+
+   and, the second time, the prod one:
+
+   ```bash
+   CP_NAME=riscv-runner-control-plane-0
+   NAME=rise-riscv-runner-kubeconfig-gh-dashboard
+   ```
+
+   Write the rights to a file:
+
+   ```bash
+   cat > gh-dashboard.yml <<'EOF'
+   - apiVersion: rbac.authorization.k8s.io/v1
+     kind: ClusterRole
+     metadata:
+       name: gh-dashboard-reader
+     rules:
+     - apiGroups:
+       - ""
+       resources:
+       - nodes
+       - pods
+       - events
+       verbs:
+       - get
+       - list
+   - apiVersion: rbac.authorization.k8s.io/v1
+     kind: ClusterRoleBinding
+     metadata:
+       name: gh-dashboard-reader-binding
+     roleRef:
+       apiGroup: rbac.authorization.k8s.io
+       kind: ClusterRole
+       name: gh-dashboard-reader
+     subjects:
+     - apiGroup: rbac.authorization.k8s.io
+       kind: User
+       name: gh-dashboard
+   EOF
+   ```
+
+   Add them to the file that `scw.py` leaves on the control plane, and apply them:
+
+   ```bash
+   KCP=$(scw instance server list zone=fr-par-2 name=$CP_NAME -o json | jq -r '.[0].public_ip.address'); echo $KCP
+   ssh root@$KCP 'cat >> /etc/kubernetes/clusterroles.yml' < gh-dashboard.yml
+   (printf 'apiVersion: v1\nkind: List\nitems:\n'; cat gh-dashboard.yml) | ssh root@$KCP kubectl --kubeconfig /etc/kubernetes/admin.conf apply -f -
+   ```
+
+   Issue the kubeconfig, and check it. The two last commands must print `yes`, then `no`:
+
+   ```bash
+   ssh root@$KCP kubeadm kubeconfig user --client-name=gh-dashboard > gh-dashboard
+   sed -i -E "s|server: .*|server: https://$KCP:6443|" gh-dashboard
+   kubectl --kubeconfig gh-dashboard auth can-i list nodes
+   kubectl --kubeconfig gh-dashboard auth can-i get secrets
+   ```
+
+   Store it:
+
+   ```bash
+   ID=$(scw secret secret create name=$NAME project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par -o json | jq -er .id); echo $ID
+   scw secret version create $ID data=@gh-dashboard region=fr-par
+   ```
+
+9. [Deploy](secrets#deploy), but do not approve prod yet. Once staging is deployed, read the URL of its dashboard:
+
+   ```bash
+   scw container container list region=fr-par -o json | jq -r '.[] | select(.name == "dashboard") | .domain_name'
+   ```
+
+   It must be the `dashboard-url` of the stage in [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml), which the scheduler redirects to. If it is not, fix `serverless.yml` and deploy again. Open `/usage` and `/runners`, then approve prod and check it the same way.
+
+Changing these credentials later is covered in [Secrets](secrets#dashboard-user).
 
 ## Cleaning up terminated runner pods
 
@@ -81,11 +234,20 @@ FROM staging.workers
 WHERE status = 'failed'
   AND completed_at > now() - interval '24 hours'
 GROUP BY 1;
+
+-- MCP allocations refused in the last 30 days (older ones are deleted)
+SELECT t.description, m.config, m.finish_reason, COUNT(*), MAX(m.created_at) AS last
+FROM "mcp-staging".machines m
+JOIN "mcp-staging".tokens t ON t.id = m.token_id
+WHERE m.status = 'failed'
+  AND m.finish_reason IN ('no_capacity', 'quota_exceeded')
+GROUP BY 1, 2, 3
+ORDER BY 4 DESC;
 ```
 
 `failure_info->>'reason'` values: `pod_failed` (Kubernetes `Failed` phase), `pod_stuck_pending` (never reached Running), `runner_never_registered` (Running but never appeared in the GitHub API), `runner_idle` (registered with GitHub but stayed idle past the timeout), `node_unreachable` (pod was stranded on a node tainted with `node.kubernetes.io/unreachable`).
 
-Substitute `prod.` for `staging.` when inspecting the production schema.
+Substitute `prod.` for `staging.`, and `"mcp-prod"` for `"mcp-staging"`, when inspecting the production schemas.
 
 ## Debugging an installation
 

@@ -103,3 +103,26 @@ func TestReapOnce(t *testing.T) {
 		t.Errorf("live = %+v", m)
 	}
 }
+
+func TestReapOnce_PrunesOldRefusals(t *testing.T) {
+	e := newTestEnv(t)
+	now := time.Now().UTC()
+	for name, age := range map[string]time.Duration{"old": refusalTTL + time.Hour, "recent": time.Hour} {
+		if err := e.db.InsertRefusal(context.Background(), name, "gh-1", "p/b", internal.MCPFinishQuota, now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.db.PutMachine(internal.MCPMachine{PodName: "had-keys", AgentKeyFP: "SHA256:x", Status: internal.MCPMachineFailed,
+		CreatedAt: now.Add(-2 * refusalTTL)})
+	if err := e.app.reapOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.db.Machines["old"]; ok {
+		t.Error("old refusal kept")
+	}
+	for _, name := range []string{"recent", "had-keys"} {
+		if _, ok := e.db.Machines[name]; !ok {
+			t.Errorf("%s pruned", name)
+		}
+	}
+}

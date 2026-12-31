@@ -5,6 +5,7 @@ package internal
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -44,15 +45,19 @@ func queryerFor(ctx context.Context, pool pgxPool) queryer {
 	return pool
 }
 
-// openPool creates the pool with schema as the search_path on every conn.
-func openPool(ctx context.Context, cfg Config, schema string) (*pgxpool.Pool, error) {
+// openPool creates the pool with schemas as the search_path on every conn.
+func openPool(ctx context.Context, cfg Config, schemas ...string) (*pgxpool.Pool, error) {
 	pcfg, err := pgxpool.ParseConfig(cfg.PostgresURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse postgres url: %w", err)
 	}
 	pcfg.MaxConns = PostgresMaxConn
+	searchPath := make([]string, len(schemas))
+	for i, s := range schemas {
+		searchPath[i] = pgx.Identifier{s}.Sanitize()
+	}
 	pcfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, "SET search_path TO "+pgx.Identifier{schema}.Sanitize())
+		_, err := conn.Exec(ctx, "SET search_path TO "+strings.Join(searchPath, ", "))
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, pcfg)

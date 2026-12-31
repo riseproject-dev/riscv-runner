@@ -169,7 +169,7 @@ func TestLoadCIConfig_MissingListed(t *testing.T) {
 	none := func(string) string { return "" }
 	shared := []string{"POSTGRES_URL", "GHAPP_ORG_PRIVATE_KEY", "GHAPP_PERSONAL_PRIVATE_KEY"}
 	ghfeOnly := []string{"PROD_URL", "STAGING_URL", "TRACE_API_SECRET", "GHAPP_WEBHOOK_SECRET"}
-	schedulerOnly := []string{"K8S_KUBECONFIG"}
+	schedulerOnly := []string{"K8S_KUBECONFIG", "DASHBOARD_URL"}
 
 	check := func(name string, err error, want, unwanted []string) {
 		t.Helper()
@@ -202,12 +202,13 @@ func TestLoadSchedulerConfig(t *testing.T) {
 		"K8S_KUBECONFIG":             "kube: yaml",
 		"GHAPP_ORG_PRIVATE_KEY":      "okey",
 		"GHAPP_PERSONAL_PRIVATE_KEY": "pkey",
+		"DASHBOARD_URL":              "https://dash.example/",
 	}
 	cfg, err := LoadSchedulerConfig(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if cfg.K8sKubeYAML != "kube: yaml" || cfg.GHAppOrgKey != "okey" || cfg.RunnerGroup == "" {
+	if cfg.K8sKubeYAML != "kube: yaml" || cfg.DashboardURL != "https://dash.example" || cfg.GHAppOrgKey != "okey" || cfg.RunnerGroup == "" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 }

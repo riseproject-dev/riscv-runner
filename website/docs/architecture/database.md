@@ -54,6 +54,7 @@ CREATE TABLE jobs (
 CREATE INDEX idx_jobs_active    ON jobs (entity_id, job_labels, created_at) WHERE status != 'completed';
 CREATE INDEX idx_jobs_reconcile ON jobs (installation_id)                   WHERE status != 'completed';
 CREATE INDEX idx_jobs_created   ON jobs (created_at DESC);
+CREATE INDEX idx_jobs_pod       ON jobs (k8s_pod);
 ```
 
 Inserts come exclusively from [`ghfe`](ghfe), with `ON CONFLICT (job_id) DO NOTHING` so redelivered webhooks are no-ops. Every `INSERT` fires a trigger that emits `NOTIFY {schema}_queue_event`; the scheduler `LISTEN`s on that channel and wakes immediately rather than waiting for its 15-second tick.
@@ -86,6 +87,7 @@ CREATE TABLE workers (
 );
 
 CREATE INDEX idx_workers_active ON workers (entity_id, job_labels, k8s_selector) WHERE status != 'completed';
+CREATE INDEX idx_workers_node   ON workers (k8s_node, created_at DESC);
 ```
 
 Inserts come exclusively from the [scheduler](scheduler) as part of `tryProvision` (which retries on `ErrDuplicatePodName` to handle name collisions). CI pods are named `riscv-runner-ci-*` and MCP pods `riscv-runner-mcp-*`, so the two workloads never compete for a name and neither checks the other's table. Worker rows are **never deleted**: terminal rows with `failure_info` populated are kept for post-mortem debugging. The `(entity_id, job_labels)` index supports demand matching.
@@ -117,7 +119,7 @@ CREATE INDEX idx_install_events_entity       ON installation_events (entity_id, 
 
 ## MCP schemas
 
-The allocation service owns `tokens`, `machines` and the three `oauth_*` tables. Only the allocation service connects to them; the jumpbox and the RVM pods reach this state through its HTTP APIs. Apply this once per stage, replacing `mcp-prod` with `mcp-staging` for staging:
+The allocation service owns `tokens`, `machines` and the three `oauth_*` tables. The allocation service is the only one that writes to them; the [dashboard](dashboard) reads `machines` and `tokens`, and the jumpbox and the RVM pods reach this state through the HTTP APIs of the allocation service. Apply this once per stage, replacing `mcp-prod` with `mcp-staging` for staging:
 
 ```sql
 CREATE SCHEMA "mcp-prod";
@@ -138,11 +140,11 @@ CREATE TABLE machines (
     token_id          TEXT NOT NULL REFERENCES tokens(id),
     config            TEXT NOT NULL,
     status            machine_status_enum NOT NULL,
-    agent_key_fp      TEXT NOT NULL UNIQUE,       -- SHA256:... fingerprint, any key type
-    agent_public_key  TEXT NOT NULL,              -- authorized_keys line, type embedded
-    pod_key_fp        TEXT NOT NULL UNIQUE,
-    pod_token_hash    BYTEA NOT NULL UNIQUE,      -- sha256 of the pod bearer token
-    host_public_key   TEXT NOT NULL,              -- pod sshd host key, authorized_keys line
+    agent_key_fp      TEXT UNIQUE,                -- SHA256:... fingerprint, any key type; NULL on a refusal, like the next four
+    agent_public_key  TEXT,                       -- authorized_keys line, type embedded
+    pod_key_fp        TEXT UNIQUE,
+    pod_token_hash    BYTEA UNIQUE,               -- sha256 of the pod bearer token
+    host_public_key   TEXT,                       -- pod sshd host key, authorized_keys line
     k8s_node          TEXT,
     created_at        TIMESTAMPTZ NOT NULL,
     ready_at          TIMESTAMPTZ,
@@ -150,10 +152,11 @@ CREATE TABLE machines (
     lease_deadline    TIMESTAMPTZ NOT NULL,
     hard_deadline     TIMESTAMPTZ NOT NULL,
     finished_at       TIMESTAMPTZ,
-    finish_reason     TEXT                        -- released | lease_expired | max_lifetime | pod_failed | no_capacity
+    finish_reason     TEXT                        -- released | lease_expired | max_lifetime | pod_failed | no_capacity | quota_exceeded
 );
 
 CREATE INDEX idx_machines_active ON machines (status) WHERE status IN ('provisioning', 'ready');
+CREATE INDEX idx_machines_node   ON machines (k8s_node, created_at DESC);
 
 CREATE TABLE oauth_clients (
     id             TEXT PRIMARY KEY,              -- client_id handed out by /oauth/register
@@ -222,7 +225,42 @@ ALTER TABLE tokens DROP COLUMN max_lifetime;
 - Private keys are never stored, and no column records a key type: fingerprints and `authorized_keys` lines carry it.
 - A machine's keys are accepted by the jumpbox only while its row is `provisioning` or `ready`. Moving the row to `finished` or `failed` revokes both keys at once.
 - Inserts lock the token row (`SELECT ... FOR UPDATE`) before counting active machines, so concurrent allocations cannot exceed the `MaxMachines` of the token.
+- An `allocate` call refused for lack of capacity or quota leaves a `failed` row without keys, with `finish_reason` `no_capacity` or `quota_exceeded`. It counts attempts: an agent that retries five times leaves five rows. No page shows them. The reaper deletes them after 30 days.
 - The reaper claims active rows with `FOR UPDATE SKIP LOCKED`, so a second allocation service replica is harmless.
+
+A schema created before the dashboard existed is migrated before the deploy. The previous version keeps working on the new schema. `CREATE INDEX CONCURRENTLY` does not block writers, and must run outside a transaction:
+
+```sql
+SET ROLE app_owner;
+
+ALTER TABLE "mcp-prod".machines
+  ALTER COLUMN agent_key_fp     DROP NOT NULL,
+  ALTER COLUMN agent_public_key DROP NOT NULL,
+  ALTER COLUMN pod_key_fp       DROP NOT NULL,
+  ALTER COLUMN pod_token_hash   DROP NOT NULL,
+  ALTER COLUMN host_public_key  DROP NOT NULL;
+
+CREATE INDEX CONCURRENTLY idx_machines_node ON "mcp-prod".machines (k8s_node, created_at DESC);
+CREATE INDEX CONCURRENTLY idx_workers_node  ON prod.workers (k8s_node, created_at DESC);
+CREATE INDEX CONCURRENTLY idx_jobs_pod      ON prod.jobs (k8s_pod);
+```
+
+## Dashboard rights
+
+The dashboard connects as a user of its own, a member of the `dashboard_reader` role. The role can read what the public pages show and nothing else: no key, no token hash, no OAuth table, no webhook payload. Apply this once per stage, replacing `prod` with `staging`. An admin creates the role first (see [Setting up the dashboard](../operations/runbooks#setting-up-the-dashboard)):
+
+```sql
+SET ROLE app_owner;
+
+GRANT USAGE ON SCHEMA prod, "mcp-prod" TO dashboard_reader;
+GRANT SELECT ON prod.jobs, prod.workers TO dashboard_reader;
+GRANT SELECT (id, github_id, description) ON "mcp-prod".tokens TO dashboard_reader;
+GRANT SELECT (pod_name, token_id, config, status, k8s_node, created_at, ready_at, tunnel_seen_at,
+              lease_deadline, hard_deadline, finished_at, finish_reason)
+  ON "mcp-prod".machines TO dashboard_reader;
+```
+
+A column added to a page later needs its own `GRANT` when it is in `machines` or `tokens`.
 
 ## Demand matching query
 
@@ -249,6 +287,7 @@ WHERE entity_id = $1 AND job_labels = $2
 - The scheduler `WaitForJob` opens a separate `pgx.Conn` (outside the pool) for `LISTEN {schema}_queue_event` so the long-lived notification connection does not exhaust the connection pool.
 
 - **Allocation service** opens its own pool with `search_path` set to the MCP schema and no `LISTEN` connection.
+- **Dashboard** only reads. Its pool has both schemas of the stage in its `search_path`, and no `LISTEN` connection.
 
 ## Connection settings
 

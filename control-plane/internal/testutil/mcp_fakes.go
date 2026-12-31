@@ -257,6 +257,25 @@ func (f *FakeMCPDB) InsertMachine(ctx context.Context, m internal.MCPMachine, ma
 	return nil
 }
 
+func (f *FakeMCPDB) InsertRefusal(ctx context.Context, podName, tokenID, config string, reason internal.MCPFinishReason, now time.Time) error {
+	f.PutMachine(internal.MCPMachine{
+		PodName: podName, TokenID: tokenID, Config: config, Status: internal.MCPMachineFailed,
+		CreatedAt: now, LeaseDeadline: now, HardDeadline: now, FinishedAt: &now, FinishReason: &reason,
+	})
+	return nil
+}
+
+func (f *FakeMCPDB) PruneRefusals(ctx context.Context, before time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, m := range f.Machines {
+		if m.Status == internal.MCPMachineFailed && m.AgentKeyFP == "" && m.CreatedAt.Before(before) {
+			delete(f.Machines, name)
+		}
+	}
+	return nil
+}
+
 func (f *FakeMCPDB) GetMachine(ctx context.Context, podName string) (internal.MCPMachine, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

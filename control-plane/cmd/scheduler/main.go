@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-// Command scheduler runs the reconciliation loop + the read-only HTTP
-// dashboards (/usage, /history, /jobs, /workers, /stats/weekly-usage).
+// Command scheduler runs the reconciliation loop.
 package main
 
 import (
