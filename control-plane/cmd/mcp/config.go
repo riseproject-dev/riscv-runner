@@ -23,12 +23,9 @@ type Config struct {
 
 	KeyType string
 	// JBHostKeys are authorized_keys lines without comment.
-	JBHostKeys []string
-	JBHost     string
-	JBPort     int
-	// JBWSURL is the jumpbox's WebSocket endpoint for this stage. Empty when
-	// the jumpbox does not serve one.
-	JBWSURL     string
+	JBHostKeys  []string
+	JBHost      string
+	JBPort      int
 	PublicURL   string
 	RunnerImage string
 	// GitHubClientID and GitHubClientSecret are those of the App users sign in with.
@@ -54,14 +51,16 @@ func (c Config) MachineConfigs() []internal.MCPMachineConfig {
 // JBAddr is the jumpbox host:port the MCP pods dial.
 func (c Config) JBAddr() string { return net.JoinHostPort(c.JBHost, strconv.Itoa(c.JBPort)) }
 
-// DefaultJBAddr is this stage's listener on the jumpbox. Each listener looks
+// JBWSURL is this stage's WebSocket endpoint on the jumpbox.
+func (c Config) JBWSURL() string { return "wss://" + c.JBHost + "/ssh/" + c.Stage() }
+
+// DefaultJBPort is this stage's listener on the jumpbox. Each listener looks
 // keys up in its own stage's mcp service, so stages never share one.
-func (c Config) DefaultJBAddr() string {
-	port := internal.MCPJumpboxStagingPort
+func (c Config) DefaultJBPort() int {
 	if c.Prod {
-		port = internal.MCPJumpboxProdPort
+		return internal.MCPJumpboxProdPort
 	}
-	return net.JoinHostPort(internal.MCPJumpboxHost, strconv.Itoa(port))
+	return internal.MCPJumpboxStagingPort
 }
 
 // DefaultRunnerImage is the image the device plugin pre-caches on every node.
@@ -83,8 +82,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg.GitHubClientSecret = env.Secret("MCP_GITHUB_CLIENT_SECRET")
 	githubPrivateKey := env.Secret("MCP_GITHUB_PRIVATE_KEY")
 	jbHostKeys := env.Required("MCP_JB_HOST_KEYS")
-	jbAddr := env.Optional("MCP_JB_ADDR", cfg.DefaultJBAddr())
-	cfg.JBWSURL = env.Optional("MCP_JB_WS_URL", "")
+	cfg.JBHost = env.Optional("MCP_JB_ADDR", internal.MCPJumpboxHost)
+	jbPort := env.Optional("MCP_JB_PORT", strconv.Itoa(cfg.DefaultJBPort()))
 	runnerImage := env.Optional("MCP_RUNNER_IMAGE", cfg.DefaultRunnerImage())
 	if err := env.Err(); err != nil {
 		return Config{}, err
@@ -95,9 +94,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if !strings.HasPrefix(cfg.PublicURL, "https://") {
 		return Config{}, fmt.Errorf("MCP_PUBLIC_URL: sign-in needs an https URL, got %q", cfg.PublicURL)
 	}
-	if cfg.JBWSURL != "" && !strings.HasPrefix(cfg.JBWSURL, "wss://") {
-		return Config{}, fmt.Errorf("MCP_JB_WS_URL: want a wss URL, got %q", cfg.JBWSURL)
-	}
 	var err error
 	if cfg.GitHubPrivateKey, err = jwt.ParseRSAPrivateKeyFromPEM([]byte(githubPrivateKey)); err != nil {
 		return Config{}, fmt.Errorf("MCP_GITHUB_PRIVATE_KEY: %w", err)
@@ -105,13 +101,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.JBHostKeys, err = parseHostKeys(jbHostKeys); err != nil {
 		return Config{}, fmt.Errorf("MCP_JB_HOST_KEYS: %w", err)
 	}
-	host, port, err := net.SplitHostPort(jbAddr)
-	if err != nil {
-		return Config{}, fmt.Errorf("MCP_JB_ADDR: %w", err)
+	if strings.ContainsAny(cfg.JBHost, ":/") {
+		return Config{}, fmt.Errorf("MCP_JB_ADDR: want a host name without port, got %q", cfg.JBHost)
 	}
-	cfg.JBHost = host
-	if cfg.JBPort, err = strconv.Atoi(port); err != nil || cfg.JBPort <= 0 || cfg.JBPort > 65535 {
-		return Config{}, fmt.Errorf("MCP_JB_ADDR: bad port %q", port)
+	if cfg.JBPort, err = strconv.Atoi(jbPort); err != nil || cfg.JBPort <= 0 || cfg.JBPort > 65535 {
+		return Config{}, fmt.Errorf("MCP_JB_PORT: bad port %q", jbPort)
 	}
 	cfg.RunnerImage = runnerImage
 	return cfg, nil

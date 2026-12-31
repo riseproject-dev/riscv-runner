@@ -127,7 +127,7 @@ The machine is then reachable from the same computer, by the agent or by hand:
 ssh <machine_id>
 ```
 
-Some networks only let HTTPS out, and block the jumpbox's SSH port. Where the service offers it, the connection also carries `ssh_config_websocket`: the same configuration, with the hop to the jumpbox carried over a WebSocket on port 443. Use it in place of `ssh_config`. It needs [websocat](https://github.com/vi/websocat) on the agent's computer.
+Some networks only let HTTPS out, and block the jumpbox's SSH port. For those, the connection also carries `ssh_config_websocket`: the same configuration, with the hop to the jumpbox carried over a WebSocket on port 443. Use it in place of `ssh_config`. It needs [websocat](https://github.com/vi/websocat) on the agent's computer.
 
 The login user is `runner`. If `allocate` returns while the machine is still `provisioning`, the agent polls `status` until it is `ready`.
 

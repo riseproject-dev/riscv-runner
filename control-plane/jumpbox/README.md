@@ -6,8 +6,8 @@ The address is the server's Scaleway-provided DNS name, `internal.MCPJumpboxHost
 
 | Stage | Address | `mcp` setting |
 |---|---|---|
-| prod | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` | `MCP_JB_ADDR` default in prod |
-| staging | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` | `MCP_JB_ADDR` default in staging |
+| prod | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` | `MCP_JB_ADDR` and `MCP_JB_PORT` defaults in prod |
+| staging | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` | `MCP_JB_ADDR` and `MCP_JB_PORT` defaults in staging |
 
 Both stages share the host keys, so the same public lines go in `MCP_JB_HOST_KEYS` for prod and staging. Tunnels are kept per stage: a staging pod is never reachable through the prod port. The VM's own sshd stays on port 22 for operators.
 

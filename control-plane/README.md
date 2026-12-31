@@ -112,8 +112,8 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_GITHUB_CLIENT_ID` | yes | Client ID of the GitHub App users sign in with |
 | `MCP_GITHUB_CLIENT_SECRET` | yes | Its client secret, read as a secret (see above) |
 | `MCP_GITHUB_PRIVATE_KEY` | yes | A private key of the same App (PEM), read as a secret. `mcp` uses it to ask GitHub where the App is installed |
-| `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
-| `MCP_JB_WS_URL` | no | `wss` URL of this stage's WebSocket endpoint on the jumpbox, such as `wss://<host>/ssh/prod`. When set, `allocate` also returns `ssh_config_websocket` |
+| `MCP_JB_ADDR` | no | Jumpbox host name, without port (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud`). Agents also reach the jumpbox over a WebSocket at `wss://<MCP_JB_ADDR>/ssh/<stage>`, which `allocate` returns as `ssh_config_websocket` |
+| `MCP_JB_PORT` | no | Jumpbox SSH port (default `2022` in prod, `2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
 

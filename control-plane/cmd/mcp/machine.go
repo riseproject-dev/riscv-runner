@@ -41,7 +41,7 @@ type Connection struct {
 	KnownHosts  string `json:"known_hosts"`
 	SSHConfig   string `json:"ssh_config"`
 	// SSHConfigWebSocket replaces SSHConfig on networks that only let HTTPS out.
-	SSHConfigWebSocket string `json:"ssh_config_websocket,omitempty"`
+	SSHConfigWebSocket string `json:"ssh_config_websocket"`
 	Instruction        string `json:"instructions"`
 }
 
@@ -114,13 +114,10 @@ func buildConnection(cfg Config, podName string, agent keyPair, hostKey string) 
 
 	// The jump hop keeps its host name and port, so the same known_hosts
 	// line pins the jumpbox whichever way its bytes travel.
-	sshConfigWS := ""
-	if cfg.JBWSURL != "" {
-		sshConfigWS = sshConfig(fmt.Sprintf(` -o 'ProxyCommand=websocat --binary -H="Authorization: Bearer %s" - %s'`,
-			agent.Fingerprint, cfg.JBWSURL))
-		instruction += ". If the jumpbox port is unreachable (network that only lets HTTPS out), " +
-			"install websocat and use ssh_config_websocket in place of ssh_config"
-	}
+	sshConfigWS := sshConfig(fmt.Sprintf(` -o 'ProxyCommand=websocat --binary -H="Authorization: Bearer %s" - %s'`,
+		agent.Fingerprint, cfg.JBWSURL()))
+	instruction += ". If the jumpbox port is unreachable (network that only lets HTTPS out), " +
+		"install websocat and use ssh_config_websocket in place of ssh_config"
 
 	return Connection{
 		User:        podLoginUser,
