@@ -32,7 +32,7 @@ The [`dashboard`](../architecture/dashboard) is public and has no authentication
 - The PostgreSQL user can `SELECT` what the pages show ([Dashboard rights](../architecture/database#dashboard-rights)). It cannot read the keys, the token hashes, the OAuth tables or the webhook payloads.
 - The Kubernetes user `gh-dashboard` can `get` and `list` nodes, pods and events. It cannot read Kubernetes secrets or pod logs.
 
-If either secret cannot be read, the deploy job stops before it changes any container. As for the other services, a new value reaches the dashboard at its next deploy. [Setting up the dashboard](runbooks#setting-up-the-dashboard) creates both credentials.
+If either secret cannot be read, the deploy job stops before it changes any container. As for the other services, a new value reaches the dashboard at its next deploy. To replace or recreate them, see [Dashboard user](#dashboard-user) and [Kubernetes](#kubernetes).
 
 ## Inventory
 
@@ -256,6 +256,12 @@ The dashboard has a user of its own: see [Dashboard user](#dashboard-user).
 
 Do this in the terminal of the section above, or run its steps 2 and 6 first: it needs `$CP` and a fresh `admin.password`. The rights come from the `dashboard_reader` role, so the new user needs nothing else.
 
+If there is no current user to replace, skip steps 6 and 7, and change these:
+
+- The secret does not exist: create it with `scw secret secret create name=rise-riscv-runner-dashboard-postgres-url project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par`.
+- It has no usable version: in step 1, set `DASH_SECRET` only, then `cp pg-url.old dash-url.old`. `pg-url.old` comes from step 3 of the section above.
+- The role does not exist: create it and give it its rights ([Dashboard rights](../architecture/database#dashboard-rights)) before step 3.
+
 1. Find the secret, and save the current URL. The last command prints the name of the old user:
 
    ```bash
@@ -318,6 +324,14 @@ Do this in the terminal of the section above, or run its steps 2 and 6 first: it
 Each cluster issues three credentials: the `gh-app` kubeconfig (read by `scheduler` and `mcp`), the `gh-dashboard` kubeconfig (given to `dashboard` by the deploy) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`). Kubernetes cannot revoke a client certificate, so the change issues certificates for new user names (`gh-app-<time>`, `gh-dashboard-<time>`, `gh-deploy-<time>`), gives them the rights, then takes the rights away from the old names.
 
 Do the whole section for one cluster, then again for the other.
+
+If the dashboard has no credential to replace, skip the commands that use `gh-dashboard.old`, and do this once step 2 is done. The first command is for a missing secret, the others for missing rights:
+
+```bash
+scw secret secret create name=$DASHBOARD_NAME project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par
+ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrole gh-dashboard-reader --verb=get,list --resource=nodes,pods,events
+ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-dashboard-reader-binding --clusterrole=gh-dashboard-reader --user=gh-dashboard
+```
 
 1. Choose the cluster. For staging:
 
@@ -1003,7 +1017,7 @@ The service is still up: Scaleway keeps the previous version serving. It does so
    | `missing required env: ...` | A variable is not set in `serverless.yml` or in the workflow | Set it |
    | `init gh:`, `init k8s:`, `init db:` | The newest version of that secret is malformed | Delete that version (below), then redo the section that created it |
 
-   When the job stops with `curl: (22)` in its "Deploy to Scaleway" step before any container is deployed, a secret of the dashboard is missing: 404 means that it does not exist or has no enabled version ([Setting up the dashboard](runbooks#setting-up-the-dashboard)).
+   When the job stops with `curl: (22)` in its "Deploy to Scaleway" step before any container is deployed, a secret of the dashboard is missing: 404 means that it does not exist or has no enabled version. Recreate it ([Dashboard user](#dashboard-user) or [Kubernetes](#kubernetes)).
 
 2. To go back to the previous value of a secret, delete its newest version. This only works while the previous version has not been deleted. List the versions, then delete the highest revision:
 

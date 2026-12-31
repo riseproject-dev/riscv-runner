@@ -247,7 +247,14 @@ CREATE INDEX CONCURRENTLY idx_jobs_pod      ON prod.jobs (k8s_pod);
 
 ## Dashboard rights
 
-The dashboard connects as a user of its own, a member of the `dashboard_reader` role. The role can read what the public pages show and nothing else: no key, no token hash, no OAuth table, no webhook payload. Apply this once per stage, replacing `prod` with `staging`. An admin creates the role first (see [Setting up the dashboard](../operations/runbooks#setting-up-the-dashboard)):
+The dashboard connects as a user of its own, a member of the `dashboard_reader` role. The role can read what the public pages show and nothing else: no key, no token hash, no OAuth table, no webhook payload. An admin creates the role:
+
+```sql
+CREATE ROLE dashboard_reader NOLOGIN;
+GRANT CONNECT ON DATABASE rdb TO dashboard_reader;
+```
+
+The owner of the tables gives it its rights, once per stage (replace `prod` with `staging`):
 
 ```sql
 SET ROLE app_owner;
