@@ -56,6 +56,7 @@ Outside both:
 |---|---|---|
 | Jumpbox SSH host key | Secret Manager `rise-riscv-runner-jumpbox-host-keys` (`16c1de7a-eaa6-4384-a27d-e320a8e69890`); its public half is the `MCP_JB_HOST_KEYS` variable of the `staging` and `prod` environments | the jumpbox VM; MCP pods pin the public half |
 | Jumpbox Scaleway API key (IAM application `rise-riscv-runner-jumpbox`) | user-data `scw-secret-key` of the `riscv-runner-jumpbox` VM | the jumpbox VM, to read its secrets |
+| TLS certificate of the WebSocket bridge, with its key and its Let's Encrypt account key | Podman volume `wsbridge-certs` on the jumpbox VM. Not in Secret Manager: the bridge issues it | `wsbridge` on the jumpbox VM |
 | MCP sign-in tokens | held by each user's agent; their SHA-256 in the `oauth_grants` table of `mcp-staging` and `mcp-prod` | MCP agents of users who signed in with GitHub |
 
 The CI application (and so every container) and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
@@ -635,7 +636,7 @@ Bearer token of the `/trace/*` endpoints of `ghfe`. Operators read it from Secre
 
 ## Jumpbox
 
-The jumpbox VM holds two credentials: its SSH host key, and the Scaleway API key it reads the first with. It reads them when its service starts, so each change ends with a restart. A restart drops the tunnels, and MCP pods reconnect within seconds.
+The jumpbox VM holds three credentials: its SSH host key, the Scaleway API key it reads the first with, and the TLS certificate of its WebSocket bridge. The first two are changed by hand. The bridge issues and renews the third. It reads them when its service starts, so each change ends with a restart. A restart drops the tunnels, and MCP pods reconnect within seconds.
 
 Every part below needs the address of the jumpbox. It prints an IP address:
 
@@ -786,6 +787,65 @@ It lets the jumpbox VM read its host key. It lives in the VM's user-data, not in
    ```bash
    ssh root@$JUMPBOX systemctl is-active jumpbox
    ```
+
+### TLS certificate of the WebSocket bridge
+
+`wsbridge` serves `wss://<jumpbox name>/ssh/<stage>` on port 443 of the jumpbox VM. It gets its certificate from Let's Encrypt without an operator: there is no certificate file to create, upload or renew.
+
+- **Issuance.** On the first TLS connection that names the jumpbox, the bridge registers an account with Let's Encrypt, proves that it controls the name over port 443 (the TLS-ALPN-01 challenge), and stores the certificate. That connection takes a few seconds.
+- **Name.** It only requests a certificate for `MCPJumpboxHost`, the name compiled into the image. A connection that names anything else is refused.
+- **Storage.** The certificate, its private key and the account key are files in the Podman volume `wsbridge-certs`, under `/var/lib/containers/storage/volumes/wsbridge-certs/_data` on the VM. They survive a reboot, a restart of the service and an image update.
+- **Renewal.** The bridge renews the certificate about 30 days before it expires, as long as it runs and port 443 is reachable.
+
+Let's Encrypt has to reach port 443 from addresses it does not publish, so the security group must accept 443 from everyone. See [Opening a port on the existing VM](runbooks#opening-a-port-on-the-existing-vm).
+
+To issue the certificate on a new VM, or to check the current one, set the name of the jumpbox:
+
+```bash
+H=$(scw instance server list zone=fr-par-2 name=riscv-runner-jumpbox -o json | jq -r '.[0].id').pub.instances.scw.cloud; echo $H
+```
+
+1. Check that nothing but the bridge listens on port 443. The output must name `wsbridge` and nothing else:
+
+   ```bash
+   ssh root@$JUMPBOX ss -ltnp 'sport = :443'
+   ```
+
+2. Open a connection from your own computer. This triggers the issuance if there is no certificate yet. The TLS handshake must complete. The HTTP status that follows is an error, because `curl` does not ask for a WebSocket:
+
+   ```bash
+   curl -sv https://$H/ssh/prod -o /dev/null
+   ```
+
+3. Check the certificate. The issuer must be Let's Encrypt, the subject `$H`, and the end date about 90 days away:
+
+   ```bash
+   openssl s_client -connect $H:443 -servername $H </dev/null 2>/dev/null | openssl x509 -noout -issuer -subject -dates
+   ```
+
+4. Check that a bridged connection reaches the jumpbox. It must print a line that starts with `SSH-2.0-`. It needs [websocat](https://github.com/vi/websocat):
+
+   ```bash
+   sleep 3 | websocat --binary - wss://$H/ssh/prod
+   ```
+
+If step 2 fails, read the log of the bridge. ACME errors are logged there:
+
+```bash
+ssh root@$JUMPBOX journalctl -u wsbridge -n 50
+```
+
+The usual causes are port 443 closed in the security group, and a name in the image that is not the name of this VM. Let's Encrypt allows only a few failed validations per hour for a name, so fix the cause before trying again.
+
+**To force a new certificate**, for example if the VM's disk may have been read by someone else, delete the volume and restart the bridge. The next connection issues a new certificate and a new account:
+
+```bash
+ssh root@$JUMPBOX 'systemctl stop wsbridge && podman volume rm wsbridge-certs && systemctl start wsbridge'
+```
+
+Then run steps 2 to 4. Let's Encrypt issues only a few certificates per week for the same name, so do not repeat this more than once or twice a week. The old certificate stays valid until it expires. Deleting the volume does not revoke it.
+
+**To use a DNS name of our own**, point its A and AAAA records at the VM, set `MCPJumpboxHost` to it, and deploy. The bridge issues a certificate for the new name on the first connection. Setting only the `MCP_JB_ADDR` variable is not enough: the bridge does not read it.
 
 ## Scaleway API key
 

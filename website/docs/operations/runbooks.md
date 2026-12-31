@@ -203,6 +203,98 @@ The URL users add to their agent is `MCP_PUBLIC_URL` followed by `/mcp`. The sig
 3. Tell users to remove the server from their agent, add it again with the new URL, and sign in. Sessions opened on the old URL stop being usable from the agent's side.
 4. Remove the old callback URL from the App.
 
+## Rebuilding the jumpbox VM
+
+The jumpbox VM runs two containers: `jumpbox`, which serves SSH for both stages on ports 2022 and 2222, and `wsbridge`, which serves the same connections over a WebSocket on port 443. [`cloud-init.yaml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/jumpbox/cloud-init.yaml) installs both on first boot. Nothing on the VM has to be backed up: the host key is in Secret Manager, and the TLS certificate is issued again by the bridge.
+
+A new VM gets a new DNS name, because Scaleway derives it from the instance ID. Agents and MCP pods are given that name at allocation, so machines allocated before the rebuild lose their connection for good.
+
+1. Create the security group, the server and its API key with steps 3 to 7 of the [jumpbox deployment guide](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/jumpbox/README.md#first-deployment). The security group has to accept inbound TCP on 22, 2022, 2222 and 443, from `0.0.0.0/0` and `::/0`.
+
+2. Get the ID and the address of the new server. The DNS name is the ID followed by `.pub.instances.scw.cloud`:
+
+   ```bash
+   scw instance server list zone=fr-par-2 name=riscv-runner-jumpbox -o json | jq -r '.[0] | .id, .public_ip.address'
+   ```
+
+3. Set `MCPJumpboxHost` in `control-plane/internal/mcp.go` to the new DNS name, and replace the old instance ID in the `user-data set` command of the [Secrets](secrets#scaleway-api-key-of-the-jumpbox) page. Merge, then deploy `deploy-control-plane.yml` to staging and prod. `mcp` hands the new name to agents, and the `wsbridge` image only requests a certificate for that name.
+
+4. Set the address of the new VM, for the commands below and for the Secrets page:
+
+   ```bash
+   JUMPBOX=$(scw instance server list zone=fr-par-2 name=riscv-runner-jumpbox -o json | jq -r '.[0].public_ip.address'); echo $JUMPBOX
+   ```
+
+   Check that both services run. Each command must print `active`:
+
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active jumpbox
+   ```
+
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active wsbridge
+   ```
+
+   `wsbridge` runs the image that was deployed in step 3. The VM pulls a new image once a day. To pull it now:
+
+   ```bash
+   ssh root@$JUMPBOX podman auto-update
+   ```
+
+5. Issue the TLS certificate and check it, as described in [TLS certificate of the WebSocket bridge](secrets#tls-certificate-of-the-websocket-bridge).
+
+6. Check both SSH ports answer with the host key that `MCP_JB_HOST_KEYS` pins:
+
+   ```bash
+   ssh-keyscan -t rsa -p 2022 $JUMPBOX 2>/dev/null | ssh-keygen -lf -
+   ```
+
+   ```bash
+   ssh-keyscan -t rsa -p 2222 $JUMPBOX 2>/dev/null | ssh-keygen -lf -
+   ```
+
+7. Allocate a machine on staging and connect to it, once with `ssh_config` and once with `ssh_config_websocket`.
+
+8. Delete the old server and its security group, and the old API key of the jumpbox application.
+
+### Opening a port on the existing VM
+
+The firewall of the VM is its Scaleway security group, not a service on the VM. cloud-init does not manage it. To open a port, here 443, on the existing group:
+
+```bash
+sg=$(scw instance security-group list name=riscv-runner-jumpbox project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 zone=fr-par-2 -o json | jq -r '.[0].id'); echo $sg
+```
+
+The command must print an ID, not `null`. Then add one rule for IPv4 and one for IPv6:
+
+```bash
+for range in 0.0.0.0/0 ::/0; do scw instance security-group create-rule security-group-id=$sg zone=fr-par-2 protocol=TCP direction=inbound action=accept ip-range=$range dest-port-from=443 dest-port-to=443; done
+```
+
+The rules apply at once. List them to check:
+
+```bash
+scw instance security-group list-rules security-group-id=$sg zone=fr-par-2
+```
+
+### Adding the WebSocket bridge to a VM created before it existed
+
+cloud-init runs only on first boot, so a VM created from an older `cloud-init.yaml` has no `wsbridge` service.
+
+1. Open port 443, as above.
+2. Copy the `wsbridge.container` block of `cloud-init.yaml` to `/etc/containers/systemd/wsbridge.container` on the VM.
+3. Start it. The second command must print `active`:
+
+   ```bash
+   ssh root@$JUMPBOX 'systemctl daemon-reload && systemctl start wsbridge'
+   ```
+
+   ```bash
+   ssh root@$JUMPBOX systemctl is-active wsbridge
+   ```
+
+4. Issue the TLS certificate and check it, as described in [TLS certificate of the WebSocket bridge](secrets#tls-certificate-of-the-websocket-bridge).
+
 ## Changing secrets
 
 The inventory of secrets and the step-by-step procedure to change them are on the [Secrets](secrets) page.
