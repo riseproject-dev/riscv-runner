@@ -21,7 +21,6 @@ ARG RUNNER_VERSION
 ENV RUNNER_VERSION=${RUNNER_VERSION}
 
 COPY entrypoint.sh /usr/local/bin/riscv-runner-entrypoint.sh
-COPY setup-info.sh /usr/local/bin/riscv-runner-setup-info.sh
 
 # Setup GitHub runner
 COPY --link --from=github-action-runner --chown=1001:1001 --chmod=0777 /home/runner/actions-runner/cached/${RUNNER_VERSION} /home/runner/actions-runner/cached/${RUNNER_VERSION}

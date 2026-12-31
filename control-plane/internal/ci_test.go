@@ -1088,10 +1088,10 @@ func TestProvisionCIRunner_ImagePullPolicy(t *testing.T) {
 }
 
 // TestProvisionCIRunner_Timings asserts the scheduler's timings reach the pod
-// in the format setup-info.sh parses, with pod-created appended last.
+// in the format the entrypoint parses, with pod-created appended last.
 func TestProvisionCIRunner_Timings(t *testing.T) {
 	k := NewK8sClientFromInterface(fake.NewSimpleClientset())
-	spec := ciSpec("r", PullIfNotPresent, NodeSelector{Board: "scaleway-em-rv1"}, Entity{ID: 1, Name: "ent"})
+	spec := ciSpec("r", PullIfNotPresent, NodeSelector{Board: "scaleway-em-rv1", Provider: ProviderScaleway}, Entity{ID: 1, Name: "ent"})
 	spec.Timings = []RunnerTiming{
 		{Step: "job-created", At: time.UnixMilli(1000)},
 		{Step: "job-received", At: time.UnixMilli(2500)},
@@ -1104,7 +1104,7 @@ func TestProvisionCIRunner_Timings(t *testing.T) {
 	for _, e := range fakePod(t, k, "r").Spec.Containers[0].Env {
 		env[e.Name] = e.Value
 	}
-	if env["RUNNER_BOARD"] != "scaleway-em-rv1" {
+	if env["RUNNER_BOARD"] != ProviderScaleway+"/scaleway-em-rv1" {
 		t.Errorf("RUNNER_BOARD=%q", env["RUNNER_BOARD"])
 	}
 	rest, ok := strings.CutPrefix(env["RUNNER_TIMINGS"], "job-created=1000,job-received=2500,pod-created=")
