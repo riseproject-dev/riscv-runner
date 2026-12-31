@@ -25,14 +25,14 @@ custom:
     prod: "false"
     loglevel: "INFO"
     kubeconfig-secret-id: "2aad52ac-1e47-43c5-b18d-72bf700e37d5" # rise-riscv-runner-kubeconfig-staging-gh-app
-    dashboard-kubeconfig-secret-id: "TODO" # rise-riscv-runner-kubeconfig-staging-gh-dashboard
+    dashboard-kubeconfig-secret-id: "79ddfd5f-7ca0-433b-82a1-17e29dca069c" # rise-riscv-runner-kubeconfig-staging-gh-dashboard
   prod:
     namespace: rise-riscv-runner-app
     container-tag: "prod"
     prod: "true"
     loglevel: "INFO"
     kubeconfig-secret-id: "04c93d80-9ae9-4269-a089-f471dc88e5a5" # rise-riscv-runner-kubeconfig-gh-app
-    dashboard-kubeconfig-secret-id: "TODO" # rise-riscv-runner-kubeconfig-gh-dashboard
+    dashboard-kubeconfig-secret-id: "e78500e0-1af2-4a43-bb25-67c9fc2a00b0" # rise-riscv-runner-kubeconfig-gh-dashboard
   # Secret Manager IDs (not secret themselves) of the secrets both stages
   # share. Each container reads the ones listed in its env at startup.
   secret-ids:
