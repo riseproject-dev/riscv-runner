@@ -88,28 +88,11 @@ jobs:
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
       # SCW_SECRET_KEY is also the one secret the containers get: they read
-      # the others from Secret Manager with it. The dashboard is public and must
-      # not hold that key, so its two secrets are read here instead.
+      # the others from Secret Manager with it.
       - name: Deploy to Scaleway
         working-directory: control-plane
-        run: |
-          read_secret() {
-            curl -sSf --retry 3 --get \
-              -H "X-Auth-Token: ${SCW_SECRET_KEY}" \
-              --data-urlencode "secret_path=/" \
-              --data-urlencode "secret_name=$1" \
-              --data-urlencode "project_id=${SCW_DEFAULT_PROJECT_ID}" \
-              "https://api.scaleway.com/secret-manager/v1beta1/regions/${SCW_DEFAULT_REGION}/secrets-by-path/versions/latest_enabled/access" \
-              | jq -er '.data | @base64d'
-          }
-          DASHBOARD_POSTGRES_URL=$(read_secret rise-riscv-runner-dashboard-postgres-url)
-          DASHBOARD_KUBECONFIG=$(read_secret "${DASHBOARD_KUBECONFIG_SECRET}")
-          export DASHBOARD_POSTGRES_URL DASHBOARD_KUBECONFIG
-          npm ci
-          npx serverless deploy --stage=${{ inputs.environment }}
-        shell: bash
+        run: npm ci && npx serverless deploy --stage=${{ inputs.environment }}
         env:
-          DASHBOARD_KUBECONFIG_SECRET: rise-riscv-runner-kubeconfig${{ case(inputs.environment == 'staging', '-staging', '') }}-gh-dashboard
           SCW_SECRET_KEY: ${{ secrets.scw-secret-key }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}

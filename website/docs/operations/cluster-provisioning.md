@@ -56,7 +56,7 @@ scw secret version create $DASHBOARD_SECRET data=@$T/gh-dashboard disable-previo
 rm -rf $T
 ```
 
-`gh-app` is the kubeconfig used at runtime by the `scheduler` and `mcp` containers; it has `edit` access plus node list permission. They read it from Scaleway Secret Manager at startup, so deploy the control plane after storing it. `gh-deploy` is used by CI (`deploy-runner.yml`); it has cluster-admin. `gh-dashboard` is read-only, and the deploy gives it to the `dashboard` container. The [Secrets](secrets#inventory) page lists the secret IDs of both clusters.
+`gh-app` is the kubeconfig used at runtime by the `scheduler` and `mcp` containers; it has `edit` access plus node list permission. They read it from Scaleway Secret Manager at startup, so deploy the control plane after storing it. `gh-deploy` is used by CI (`deploy-runner.yml`); it has cluster-admin. `gh-dashboard` is read-only, and the `dashboard` container reads it at startup. The [Secrets](secrets#inventory) page lists the secret IDs of both clusters.
 
 ## After provisioning
 

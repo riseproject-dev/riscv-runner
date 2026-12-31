@@ -62,7 +62,7 @@ The scheduler deletes CI pods stranded on an unreachable node, so such a node of
 
 ## Access
 
-The dashboard is the only service that does not hold the Scaleway API key. It has a PostgreSQL user limited to [what the pages show](database#dashboard-rights) and a kubeconfig limited to `get` and `list` on nodes, pods and events. See [Secrets](../operations/secrets#the-dashboard).
+The dashboard reads its secrets from Scaleway Secret Manager at startup, like the other services. It has a PostgreSQL user limited to [what the pages show](database#dashboard-rights) and a kubeconfig limited to `get` and `list` on nodes, pods and events. See [Secrets](../operations/secrets).
 
 ## Related files
 

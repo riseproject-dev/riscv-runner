@@ -10,9 +10,9 @@ Where each secret lives, how the services get it, and how to change one.
 
 ## How the services get their secrets
 
-Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the source of truth. `ghfe`, `scheduler` and `mcp` read it themselves (the `dashboard` does not, see [below](#the-dashboard)):
+Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the source of truth. `ghfe`, `scheduler`, `mcp` and `dashboard` read it themselves:
 
-1. The deploy job gives each of these containers one secret: the Scaleway API key in the `SCW_SECRET_KEY` GitHub secret, as `SECRET_MANAGER_API_KEY`. It is the key the job itself deploys with.
+1. The deploy job gives each container one secret: the Scaleway API key in the `SCW_SECRET_KEY` GitHub secret, as `SECRET_MANAGER_API_KEY`. It is the key the job itself deploys with.
 2. The secrets a container must read are named by ID in plain variables (`POSTGRES_URL_SECRET_ID` and so on, in [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)).
 3. At startup, each binary reads the secrets it uses, and only those. If one cannot be read, the binary exits, the deploy fails, and the previous version keeps serving.
 
@@ -22,21 +22,13 @@ What follows from this:
 - **Three secrets accept an old and a new value together**: the webhook secret, the trace secret and the jumpbox host key. The binaries read every enabled version of these, so the other side (GitHub, operators, MCP pods and agents) can switch without an outage. For every other secret the binaries read the newest enabled version, and the issuing system (GitHub, PostgreSQL, Kubernetes, Scaleway) is what accepts old and new together.
 - **A version left enabled is a value left valid.** Every change ends by deleting the old versions, so that each secret holds exactly one.
 - **A cold start needs Secret Manager.** If it is down, a container that starts (after a deploy, or `ghfe` scaling up from zero) fails until it is back. Running instances are not affected.
-- **These containers hold the key that deploys them.** It can read every secret of the project and change the containers. A key of their own, limited to reading Secret Manager, is not in place yet.
+- **The containers hold the key that deploys them.** It can read every secret of the project and change the containers. A key of their own, limited to reading Secret Manager, is not in place yet.
+- **The dashboard has a PostgreSQL user and a kubeconfig of its own**, both read-only. The user can `SELECT` what the pages show ([Dashboard rights](../architecture/database#dashboard-rights)). `gh-dashboard` can `get` and `list` nodes, pods and events.
 - **Deploys are rolling.** Scaleway starts the new instance, sends it traffic once it answers `/health`, then stops the old one. `scheduler` and `mcp` briefly run two instances.
-
-### The dashboard
-
-The [`dashboard`](../architecture/dashboard) is public and has no authentication, so it does not hold the Scaleway API key. The deploy job reads its two secrets from Secret Manager, by name, and gives it the values as `POSTGRES_URL` and `K8S_KUBECONFIG`. Both are read-only credentials that no other service uses:
-
-- The PostgreSQL user can `SELECT` what the pages show ([Dashboard rights](../architecture/database#dashboard-rights)). It cannot read the keys, the token hashes, the OAuth tables or the webhook payloads.
-- The Kubernetes user `gh-dashboard` can `get` and `list` nodes, pods and events. It cannot read Kubernetes secrets or pod logs.
-
-If either secret cannot be read, the deploy job stops before it changes any container. As for the other services, a new value reaches the dashboard at its next deploy. To replace or recreate them, see [Dashboard user](#dashboard-user) and [Kubernetes](#kubernetes).
 
 ## Inventory
 
-Read by the services at startup, or by the deploy for the dashboard:
+Read by the services at startup:
 
 | Secret | Secret Manager (ID) | Read by | Issued by |
 |---|---|---|---|
@@ -47,18 +39,18 @@ Read by the services at startup, or by the deploy for the dashboard:
 | PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp` | Scaleway Managed Database |
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
-| Dashboard PostgreSQL URL | `rise-riscv-runner-dashboard-postgres-url` (looked up by name) | the deploy, for `dashboard` | Scaleway Managed Database |
-| `gh-dashboard` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-dashboard` (looked up by name) | the deploy, for staging `dashboard` | the staging cluster |
-| `gh-dashboard` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-dashboard` (looked up by name) | the deploy, for prod `dashboard` | the prod cluster |
+| Dashboard PostgreSQL URL | `rise-riscv-runner-dashboard-postgres-url` (`TODO`) | `dashboard` | Scaleway Managed Database |
+| `gh-dashboard` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-dashboard` (`TODO`) | staging `dashboard` | the staging cluster |
+| `gh-dashboard` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-dashboard` (`TODO`) | prod `dashboard` | the prod cluster |
 | MCP sign-in client secret | `rise-riscv-runner-mcp-github-client-secret` (`b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c`) | `mcp` | GitHub (the MCP sign-in App) |
 | MCP sign-in private key | `rise-riscv-runner-mcp-github-private-key` (`e122bff2-8276-48ce-8657-4ae42e840d1f`) | `mcp` | GitHub (the MCP sign-in App) |
-| Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
+| Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp`, `dashboard` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
 
 | GitHub secret | Secret Manager copy (ID) | Used by |
 |---|---|---|
-| `SCW_SECRET_KEY` | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`) | the control-plane deploy, which also gives it to `ghfe`, `scheduler` and `mcp` |
+| `SCW_SECRET_KEY` | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`) | the control-plane deploy, which also gives it to the containers |
 | `RISEPROJECT_GHA_TESTING_APP_CLIENT_ID`, `RISEPROJECT_GHA_TESTING_APP_PRIVATE_KEY` | none | `deploy-runner.yml` (`test-runner`): GitHub App with `administration: write` on this repository, to register the smoke-test runner |
 | `RISCV_RUNNER_SAMPLE_ACCESS_TOKEN`, `RISCV_RUNNER_SAMPLE_STAGING_ACCESS_TOKEN` | none | both deploy workflows: PATs that trigger the sample workflow after a deploy |
 
@@ -70,7 +62,7 @@ Outside both:
 | Jumpbox Scaleway API key (IAM application `rise-riscv-runner-jumpbox`) | user-data `scw-secret-key` of the `riscv-runner-jumpbox` VM | the jumpbox VM, to read its secrets |
 | MCP sign-in tokens | held by each user's agent; their SHA-256 in the `oauth_grants` table of `mcp-staging` and `mcp-prod` | MCP agents of users who signed in with GitHub |
 
-The CI application (and so every container but the dashboard) and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
+The CI application (and so every container) and the jumpbox application can read every secret of the project. Keep a secret they must not read in another project.
 
 ## Changing a secret
 
@@ -258,7 +250,7 @@ Do this in the terminal of the section above, or run its steps 2 and 6 first: it
 
 If there is no current user to replace, skip steps 6 and 7, and change these:
 
-- The secret does not exist: create it with `scw secret secret create name=rise-riscv-runner-dashboard-postgres-url project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par`.
+- The secret does not exist: create it with `scw secret secret create name=rise-riscv-runner-dashboard-postgres-url project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par`, and put its ID in `serverless.yml` (`dashboard-postgres-url`).
 - It has no usable version: in step 1, set `DASH_SECRET` only, then `cp pg-url.old dash-url.old`. `pg-url.old` comes from step 3 of the section above.
 - The role does not exist: create it and give it its rights ([Dashboard rights](../architecture/database#dashboard-rights)) before step 3.
 
@@ -321,11 +313,11 @@ If there is no current user to replace, skip steps 6 and 7, and change these:
 
 ## Kubernetes
 
-Each cluster issues three credentials: the `gh-app` kubeconfig (read by `scheduler` and `mcp`), the `gh-dashboard` kubeconfig (given to `dashboard` by the deploy) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`). Kubernetes cannot revoke a client certificate, so the change issues certificates for new user names (`gh-app-<time>`, `gh-dashboard-<time>`, `gh-deploy-<time>`), gives them the rights, then takes the rights away from the old names.
+Each cluster issues three credentials: the `gh-app` kubeconfig (read by `scheduler` and `mcp`), the `gh-dashboard` kubeconfig (read by `dashboard`) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`). Kubernetes cannot revoke a client certificate, so the change issues certificates for new user names (`gh-app-<time>`, `gh-dashboard-<time>`, `gh-deploy-<time>`), gives them the rights, then takes the rights away from the old names.
 
 Do the whole section for one cluster, then again for the other.
 
-If the dashboard has no credential to replace, skip the commands that use `gh-dashboard.old`, and do this once step 2 is done. The first command is for a missing secret, the others for missing rights:
+If the dashboard has no credential to replace, skip the commands that use `gh-dashboard.old`, and do this once step 2 is done. The first command is for a missing secret (put its ID in `serverless.yml`, as the `dashboard-kubeconfig-secret-id` of the stage), the others for missing rights:
 
 ```bash
 scw secret secret create name=$DASHBOARD_NAME project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par
@@ -1016,8 +1008,6 @@ The service is still up: Scaleway keeps the previous version serving. It does so
    | `unreadable secrets: ... HTTP 401` | The key in `SCW_SECRET_KEY` was deleted or has expired | Change it ([Scaleway API key](#scaleway-api-key)) |
    | `missing required env: ...` | A variable is not set in `serverless.yml` or in the workflow | Set it |
    | `init gh:`, `init k8s:`, `init db:` | The newest version of that secret is malformed | Delete that version (below), then redo the section that created it |
-
-   When the job stops with `curl: (22)` in its "Deploy to Scaleway" step before any container is deployed, a secret of the dashboard is missing: 404 means that it does not exist or has no enabled version. Recreate it ([Dashboard user](#dashboard-user) or [Kubernetes](#kubernetes)).
 
 2. To go back to the previous value of a secret, delete its newest version. This only works while the previous version has not been deleted. List the versions, then delete the highest revision:
 

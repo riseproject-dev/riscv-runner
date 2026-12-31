@@ -5,7 +5,7 @@ GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocati
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
 - `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods. Redirects the pages it used to serve to `dashboard`.
 - `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, its OAuth authorization server (`/oauth/*`, sign-in with GitHub), plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
-- `cmd/dashboard`: read-only pages about both workloads, without authentication: `/usage`, `/runners`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`. Everything it shows is public, so it holds read-only credentials of its own.
+- `cmd/dashboard`: read-only pages about both workloads, without authentication: `/usage`, `/runners`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`. It has read-only PostgreSQL and Kubernetes credentials of its own.
 - `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`, which only answers requests signed with a jumpbox host key; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
 
 Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). The same goes for `Dashboard` (`DashboardDB` in `dashboard.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
@@ -104,10 +104,10 @@ and these secrets:
 
 A secret `X` comes from one of two places (`Env.Secret` in [`internal/constants.go`](internal/constants.go)):
 
-- The variable `X` itself, when set. This is for tests, local runs and `dashboard`. A secret that accepts several values takes one per line.
+- The variable `X` itself, when set. This is for tests and local runs. A secret that accepts several values takes one per line.
 - Otherwise Scaleway Secret Manager: `X_SECRET_ID` holds the secret's ID, and the binary reads it at startup with the API key in `SECRET_MANAGER_API_KEY` (`SECRET_MANAGER_REGION` defaults to `fr-par`). It reads the newest enabled version, or every enabled version for a secret that accepts several values, so the old and the new value both work while one is being changed.
 
-Deployed containers use Secret Manager only, except `dashboard`: `SECRET_MANAGER_API_KEY` is the one secret they are given, and a binary that cannot read a secret exits. Values read from Secret Manager are trimmed of surrounding whitespace.
+Deployed containers use Secret Manager only: `SECRET_MANAGER_API_KEY` is the one secret they are given, and a binary that cannot read a secret exits. Values read from Secret Manager are trimmed of surrounding whitespace.
 
 Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`internal/ci.go`](internal/ci.go).
 
@@ -182,7 +182,7 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 
 Deploy runs through [`.github/workflows/deploy-control-plane.yml`](../.github/workflows/deploy-control-plane.yml). Push to `main` pushes the images, runs `npx serverless deploy --stage=staging`, triggers the staging sample workflow as a smoke test, then waits for an environment-gated approval before deploying to prod. Manual deploys are available via `workflow_dispatch`.
 
-The deploy gives `ghfe`, `scheduler` and `mcp` one secret: the Scaleway API key it runs with (the `SCW_SECRET_KEY` GitHub secret), as their `SECRET_MANAGER_API_KEY`. `dashboard` is public and does not get that key: the deploy reads its two secrets from Secret Manager and passes the values. See [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets).
+The deploy gives the containers one secret: the Scaleway API key it runs with (the `SCW_SECRET_KEY` GitHub secret), as their `SECRET_MANAGER_API_KEY`. See [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets).
 
 The Scaleway deployment spec is [`serverless.yml`](serverless.yml). The `scheduler` container is pinned to `minScale=1 maxScale=1` so the `LOCK TABLE workers` invariant is trivially preserved.
 
