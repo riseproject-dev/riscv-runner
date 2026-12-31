@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
@@ -119,7 +120,10 @@ func main() {
 		Cache:      autocert.DirCache(certCacheDir),
 	}
 	// The certificate is proven over TLS-ALPN-01, so port 443 is the only one needed.
-	ln, err := tls.Listen("tcp", ":443", certs.TLSConfig())
+	// A WebSocket upgrade needs HTTP/1.1, so HTTP/2 is not offered.
+	tlsCfg := certs.TLSConfig()
+	tlsCfg.NextProtos = []string{"http/1.1", acme.ALPNProto}
+	ln, err := tls.Listen("tcp", ":443", tlsCfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "listen: %v\n", err)
 		os.Exit(2)
