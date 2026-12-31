@@ -20,6 +20,7 @@ import (
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/time/rate"
 )
 
 func main() {
@@ -73,12 +74,25 @@ func main() {
 	if wsListener != nil {
 		slog.Info("Starting WebSocket listener", "addr", wsListener.Addr().String())
 		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
+		// One request per connection, so the accept limit covers every request.
+		hs.SetKeepAlivesEnabled(false)
+		limiter := newIPLimiter(rate.Limit(2), 30)
 		go func() {
-			<-ctx.Done()
-			hs.Close()
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					hs.Close()
+					return
+				case <-t.C:
+					limiter.prune(10 * time.Minute)
+				}
+			}
 		}()
 		go func() {
-			if err := hs.Serve(wsListener); err != nil && ctx.Err() == nil {
+			ln := newLimitedListener(wsListener, limiter, maxWSListenerConns)
+			if err := hs.Serve(ln); err != nil && ctx.Err() == nil {
 				errs <- fmt.Errorf("websocket: %w", err)
 			}
 		}()

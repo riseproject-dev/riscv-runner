@@ -8,6 +8,8 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -138,6 +140,86 @@ func TestWSLimits(t *testing.T) {
 	_, resp, err = h.dialWS(url, bfp, b.agentKey)
 	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("rate limit: got %v, %v, want 429", resp, err)
+	}
+}
+
+func TestWSPendingCap(t *testing.T) {
+	h := newHarness(t)
+	a := h.newMachine(podA)
+	url := h.wsURL()
+	hdr := http.Header{"Authorization": {"Bearer " + ssh.FingerprintSHA256(a.agentKey.PublicKey())}}
+	ctx := context.Background()
+
+	var idle []*websocket.Conn
+	for range maxWSPendingPerKey {
+		c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: hdr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idle = append(idle, c)
+	}
+	_, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: hdr})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("over the pending cap: got %v, %v, want 429", resp, err)
+	}
+
+	for _, c := range idle {
+		c.CloseNow()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, _, err = h.dialWS(url, hdr.Get("Authorization")[len("Bearer "):], a.agentKey); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slots not released: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestLimitedListener(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := newLimitedListener(inner, newIPLimiter(rate.Inf, 1), 1)
+	defer ln.Close()
+	accepted := make(chan net.Conn, 2)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+
+	dial := func() net.Conn {
+		c, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	dial()
+	first := <-accepted
+
+	// Over the cap, the listener closes the connection itself.
+	second := dial()
+	second.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := second.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("second connection: got %v, want EOF", err)
+	}
+
+	first.Close()
+	dial()
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("slot not released by Close")
 	}
 }
 

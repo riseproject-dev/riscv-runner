@@ -8,12 +8,21 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/coder/websocket"
 )
 
-// maxWSConnsPerKey bounds what one known fingerprint can hold open.
-const maxWSConnsPerKey = 16
+const (
+	// maxWSConnsPerKey bounds what one agent key can hold open.
+	maxWSConnsPerKey = 16
+	// maxWSPendingPerKey bounds connections that have not proven the key yet,
+	// so someone who only knows a fingerprint cannot take every slot.
+	maxWSPendingPerKey = 3
+	// maxWSListenerConns bounds the whole listener, upgraded or not.
+	maxWSListenerConns = 1024
+)
 
 var fingerprintRe = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
 
@@ -49,7 +58,8 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many connections for this key", http.StatusTooManyRequests)
 		return
 	}
-	defer s.releaseWS(fp)
+	var proven atomic.Bool
+	defer func() { s.releaseWS(fp, proven.Load()) }()
 
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -58,25 +68,94 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	// The request context ends with the handler, the connection must not.
 	nc := websocket.NetConn(context.Background(), c, websocket.MessageBinary)
-	s.handleConn(&wsConn{Conn: nc, remote: remote}, fp)
+	s.handleConn(&wsConn{Conn: nc, remote: remote}, &keyPin{fp: fp, proven: func() {
+		if proven.CompareAndSwap(false, true) {
+			s.provenWS(fp)
+		}
+	}})
 }
+
+// keyPin restricts a connection to the key its transport admitted.
+type keyPin struct {
+	fp     string
+	proven func()
+}
+
+type wsCount struct{ total, pending int }
 
 func (s *Server) acquireWS(fp string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.wsConns[fp] >= maxWSConnsPerKey {
+	c := s.wsConns[fp]
+	if c.total >= maxWSConnsPerKey || c.pending >= maxWSPendingPerKey {
 		return false
 	}
-	s.wsConns[fp]++
+	s.wsConns[fp] = wsCount{c.total + 1, c.pending + 1}
 	return true
 }
 
-func (s *Server) releaseWS(fp string) {
+func (s *Server) provenWS(fp string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.wsConns[fp]--; s.wsConns[fp] <= 0 {
-		delete(s.wsConns, fp)
+	c := s.wsConns[fp]
+	s.wsConns[fp] = wsCount{c.total, c.pending - 1}
+}
+
+func (s *Server) releaseWS(fp string, proven bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.wsConns[fp]
+	c.total--
+	if !proven {
+		c.pending--
 	}
+	if c.total <= 0 {
+		delete(s.wsConns, fp)
+		return
+	}
+	s.wsConns[fp] = c
+}
+
+// limitedListener sheds connections before any HTTP is read, where the
+// handler's own checks cannot: a client that never finishes its request
+// would otherwise hold a connection for free.
+type limitedListener struct {
+	net.Listener
+	limiter *ipLimiter
+	slots   chan struct{}
+}
+
+func newLimitedListener(ln net.Listener, limiter *ipLimiter, maxConns int) *limitedListener {
+	return &limitedListener{Listener: ln, limiter: limiter, slots: make(chan struct{}, maxConns)}
+}
+
+func (l *limitedListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if !l.limiter.allow(c.RemoteAddr()) {
+			c.Close()
+			continue
+		}
+		select {
+		case l.slots <- struct{}{}:
+			return &slotConn{Conn: c, release: sync.OnceFunc(func() { <-l.slots })}, nil
+		default:
+			c.Close()
+		}
+	}
+}
+
+type slotConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *slotConn) Close() error {
+	c.release()
+	return c.Conn.Close()
 }
 
 // wsConn reports the HTTP peer, which websocket.NetConn does not know.
