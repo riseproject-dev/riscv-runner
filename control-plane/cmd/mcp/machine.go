@@ -32,15 +32,14 @@ type Machine struct {
 
 // Connection is returned once, by allocate, and is never retrievable later.
 type Connection struct {
-	User        string `json:"user"`
-	Host        string `json:"host"`
-	Jumpbox     string `json:"jumpbox"`
-	JumpboxPort int    `json:"jumpbox_port"`
-	PrivateKey  string `json:"private_key"`
-	PublicKey   string `json:"public_key"`
-	KnownHosts  string `json:"known_hosts"`
-	SSHConfig   string `json:"ssh_config"`
-	// SSHConfigWebSocket replaces SSHConfig on networks that only let HTTPS out.
+	User               string `json:"user"`
+	Host               string `json:"host"`
+	Jumpbox            string `json:"jumpbox"`
+	JumpboxPort        int    `json:"jumpbox_port"`
+	PrivateKey         string `json:"private_key"`
+	PublicKey          string `json:"public_key"`
+	KnownHosts         string `json:"known_hosts"`
+	SSHConfig          string `json:"ssh_config"`
 	SSHConfigWebSocket string `json:"ssh_config_websocket"`
 	Instruction        string `json:"instructions"`
 }
@@ -120,15 +119,14 @@ func buildConnection(cfg Config, podName string, agent keyPair, hostKey string) 
 		"install websocat and use ssh_config_websocket in place of ssh_config"
 
 	return Connection{
-		User:        podLoginUser,
-		Host:        podName,
-		Jumpbox:     cfg.JBHost,
-		JumpboxPort: cfg.JBPort,
-		PrivateKey:  string(agent.PrivatePEM),
-		PublicKey:   agent.Authorized,
-		KnownHosts:  kh.String(),
-		SSHConfig:   sshConfig(""),
-
+		User:               podLoginUser,
+		Host:               podName,
+		Jumpbox:            cfg.JBHost,
+		JumpboxPort:        cfg.JBPort,
+		PrivateKey:         string(agent.PrivatePEM),
+		PublicKey:          agent.Authorized,
+		KnownHosts:         kh.String(),
+		SSHConfig:          sshConfig(""),
 		SSHConfigWebSocket: sshConfigWS,
 		Instruction:        instruction,
 	}
