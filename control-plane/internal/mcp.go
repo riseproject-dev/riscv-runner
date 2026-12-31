@@ -152,6 +152,8 @@ const (
 	MCPJumpboxHost        = "347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud"
 	MCPJumpboxProdPort    = 2022
 	MCPJumpboxStagingPort = 2222
+	// MCPJumpboxWSPort serves every stage over plain HTTP, behind a TLS terminator.
+	MCPJumpboxWSPort = 8080
 )
 
 // Secret file names inside the MCP pod secret volume.

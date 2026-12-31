@@ -47,12 +47,10 @@ func main() {
 		}
 	}
 
-	var wsListener net.Listener
-	if cfg.WSListenAddr != "" {
-		if wsListener, err = net.Listen("tcp", cfg.WSListenAddr); err != nil {
-			fmt.Fprintf(os.Stderr, "listen websocket: %v\n", err)
-			os.Exit(2)
-		}
+	wsListener, err := net.Listen("tcp", wsListenAddr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "listen websocket: %v\n", err)
+		os.Exit(2)
 	}
 
 	mux := http.NewServeMux()
@@ -71,32 +69,30 @@ func main() {
 		}()
 	}
 
-	if wsListener != nil {
-		slog.Info("Starting WebSocket listener", "addr", wsListener.Addr().String())
-		hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
-		// One request per connection, so the accept limit covers every request.
-		hs.SetKeepAlivesEnabled(false)
-		limiter := newIPLimiter(rate.Limit(2), 30)
-		go func() {
-			t := time.NewTicker(time.Minute)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					hs.Close()
-					return
-				case <-t.C:
-					limiter.prune(10 * time.Minute)
-				}
+	slog.Info("Starting WebSocket listener", "addr", wsListener.Addr().String())
+	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
+	// One request per connection, so the accept limit covers every request.
+	hs.SetKeepAlivesEnabled(false)
+	limiter := newIPLimiter(rate.Limit(2), 30)
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				hs.Close()
+				return
+			case <-t.C:
+				limiter.prune(10 * time.Minute)
 			}
-		}()
-		go func() {
-			ln := newLimitedListener(wsListener, limiter, maxWSListenerConns)
-			if err := hs.Serve(ln); err != nil && ctx.Err() == nil {
-				errs <- fmt.Errorf("websocket: %w", err)
-			}
-		}()
-	}
+		}
+	}()
+	go func() {
+		ln := newLimitedListener(wsListener, limiter, maxWSListenerConns)
+		if err := hs.Serve(ln); err != nil && ctx.Err() == nil {
+			errs <- fmt.Errorf("websocket: %w", err)
+		}
+	}()
 
 	// One stage failing takes the process down so systemd restarts it whole.
 	for range cfg.Stages {
