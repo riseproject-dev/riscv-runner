@@ -111,6 +111,15 @@ func runSchedulerIteration(ctx context.Context, a *App) {
 	}
 }
 
+func (a *App) Routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok"))
+	})
+	return mux
+}
+
 // App carries scheduler runtime dependencies.
 type App struct {
 	Config internal.CIConfig

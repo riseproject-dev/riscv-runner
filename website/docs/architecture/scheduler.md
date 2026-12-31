@@ -173,12 +173,10 @@ The scheduler listens on port `8080`:
 | Route | Method | Purpose |
 |-------|--------|---------|
 | `/health` | GET | Health check |
-| `/usage`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`, and their `.json` or `.csv` variants | GET | Redirect to the same path of the [dashboard](dashboard), at `DASHBOARD_URL` |
 
 ## Related files
 
-- [`control-plane/cmd/scheduler/main.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/main.go): server, loop, `WithWorkerLock` wrapper.
-- [`control-plane/cmd/scheduler/routes.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/routes.go): health check and redirects.
+- [`control-plane/cmd/scheduler/main.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/main.go): server, health check, loop, `WithWorkerLock` wrapper.
 - [`control-plane/cmd/scheduler/sync_jobs.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/sync_jobs.go): GH reconcile, stuck-queued detection.
 - [`control-plane/cmd/scheduler/sync_workers.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/sync_workers.go): 5-phase pipeline and `classifyWorker`.
 - [`control-plane/cmd/scheduler/demand_match.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/demand_match.go): demand matching and provisioning.

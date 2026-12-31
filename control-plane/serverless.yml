@@ -26,7 +26,6 @@ custom:
     loglevel: "INFO"
     kubeconfig-secret-id: "2aad52ac-1e47-43c5-b18d-72bf700e37d5" # rise-riscv-runner-kubeconfig-staging-gh-app
     dashboard-kubeconfig-secret-id: "TODO" # rise-riscv-runner-kubeconfig-staging-gh-dashboard
-    dashboard-url: "https://riseriscvrunnerappst73ndwr0w-dashboard.functions.fnc.fr-par.scw.cloud"
   prod:
     namespace: rise-riscv-runner-app
     container-tag: "prod"
@@ -34,7 +33,6 @@ custom:
     loglevel: "INFO"
     kubeconfig-secret-id: "04c93d80-9ae9-4269-a089-f471dc88e5a5" # rise-riscv-runner-kubeconfig-gh-app
     dashboard-kubeconfig-secret-id: "TODO" # rise-riscv-runner-kubeconfig-gh-dashboard
-    dashboard-url: "https://riseriscvrunnerappqdvknz9s-dashboard.functions.fnc.fr-par.scw.cloud"
   # Secret Manager IDs (not secret themselves) of the secrets both stages
   # share. Each container reads the ones listed in its env at startup.
   secret-ids:
@@ -90,7 +88,6 @@ custom:
       env:
         PROD: ${self:custom.${self:provider.stage}.prod}
         LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
-        DASHBOARD_URL: ${self:custom.${self:provider.stage}.dashboard-url}
         GHAPP_ORG_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.ghapp-org-private-key}
         GHAPP_PERSONAL_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.ghapp-personal-private-key}
         K8S_KUBECONFIG_SECRET_ID: ${self:custom.${self:provider.stage}.kubeconfig-secret-id}

@@ -210,7 +210,6 @@ func TestLoadConfig_FromSecretManager(t *testing.T) {
 		t.Errorf("scheduler without a kubeconfig: %v", err)
 	}
 	vars["K8S_KUBECONFIG_SECRET_ID"] = "id-kube"
-	vars["DASHBOARD_URL"] = "https://dash"
 	f.requests = nil
 	sched, err := LoadSchedulerConfig(getenv)
 	if err != nil || sched.K8sKubeYAML != "kube: yaml" {

@@ -70,17 +70,17 @@ func TestBuildRunner_States(t *testing.T) {
 	}{
 		{name: "free", node: node(nil), state: stateFree, since: -1},
 		{name: "cordoned", node: node(func(n *internal.Node) { n.Cordoned = true }), state: stateCordoned, since: -1},
-		{name: "no provider", node: node(func(n *internal.Node) { n.Provider = "" }), state: stateUnlabelled, since: -1},
+		{name: "no provider", node: node(func(n *internal.Node) { n.Provider = "" }), state: stateNotLabelled, since: -1},
 		{name: "not ready", node: node(func(n *internal.Node) { n.Ready = false }), state: stateNotReady, since: 48 * time.Hour},
 		{name: "no device plugin", node: node(func(n *internal.Node) { n.Slots = 0 }), state: stateNotReady, since: -1},
 		{name: "unreachable keeps workload", node: unreachable, pod: ci, workload: "ci", state: stateUnreachable, since: 48 * time.Hour},
 		{name: "ci starting", node: node(nil), pod: ci, w: &internal.Worker{Status: "running"}, workload: "ci", state: stateStarting, since: time.Minute},
 		{name: "ci legacy pod", node: node(nil), pod: &internal.Pod{Name: "p", CreationTime: ago(time.Minute)}, workload: "ci", state: stateStarting, since: time.Minute},
-		{name: "ci busy", node: node(nil), pod: ci, j: &internal.Job{Status: "running", JobStartedAt: ptrTo(ago(30 * time.Second))}, workload: "ci", state: stateBusy, since: 30 * time.Second},
+		{name: "ci running", node: node(nil), pod: ci, j: &internal.Job{Status: "running", JobStartedAt: ptrTo(ago(30 * time.Second))}, workload: "ci", state: stateRunning, since: 30 * time.Second},
 		{name: "ci job done", node: node(nil), pod: ci, j: &internal.Job{Status: "completed", JobCompletedAt: ptrTo(ago(5 * time.Second))}, workload: "ci", state: stateFinishing, since: 5 * time.Second},
 		{name: "ci worker failed", node: node(nil), pod: ci, w: &internal.Worker{Status: "failed", CompletedAt: ptrTo(ago(5 * time.Second))}, workload: "ci", state: stateFinishing, since: 5 * time.Second},
 		{name: "mcp starting", node: node(nil), pod: mcp, m: machine("provisioning", 0), workload: "mcp", state: stateStarting, since: time.Hour},
-		{name: "mcp busy", node: node(nil), pod: mcp, m: machine("ready", time.Minute), workload: "mcp", state: stateBusy, since: 59 * time.Minute},
+		{name: "mcp running", node: node(nil), pod: mcp, m: machine("ready", time.Minute), workload: "mcp", state: stateRunning, since: 59 * time.Minute},
 		{name: "mcp idle", node: node(nil), pod: mcp, m: machine("ready", 9*time.Minute), workload: "mcp", state: stateIdle, since: 9 * time.Minute},
 		{name: "mcp ended", node: node(nil), pod: mcp, m: machine("finished", 0), workload: "mcp", state: stateFinishing, since: time.Second},
 		{name: "mcp no row", node: node(nil), pod: mcp, workload: "mcp", state: stateFinishing, since: -1},
@@ -137,7 +137,7 @@ func TestRunners_HTML(t *testing.T) {
 	for _, want := range []string{
 		"=== iscas/spacemit-k1 ===", "k1-009</a>", "not ready",
 		"k1-002</a>", "MCP", "idle, cordoned", "9m", "acme", "lease 6m, max 4h55m",
-		"k1-001</a>", "CI", "busy", "12m", `<a href="https://gh.example/1">acme/foo#123</a>`,
+		"k1-001</a>", "CI", "running", "12m", `<a href="https://gh.example/1">acme/foo#123</a>`,
 		"k1-003</a>", "&lt;none&gt;", "free",
 	} {
 		i := strings.Index(body[last:], want)
@@ -163,10 +163,10 @@ func TestRunners_JSON(t *testing.T) {
 	if !out.GeneratedAt.Equal(testNow) || len(out.Runners) != 4 {
 		t.Fatalf("out = %+v", out)
 	}
-	busy := out.Runners[2]
-	if busy["name"] != "k1-001" || busy["workload"] != "ci" || busy["state"] != "busy" || busy["machine"] != nil ||
-		busy["job"].(map[string]any)["job_id"] != 123.0 || busy["worker"].(map[string]any)["pod_name"] != "ci-a" {
-		t.Errorf("busy = %v", busy)
+	running := out.Runners[2]
+	if running["name"] != "k1-001" || running["workload"] != "ci" || running["state"] != "running" || running["machine"] != nil ||
+		running["job"].(map[string]any)["job_id"] != 123.0 || running["worker"].(map[string]any)["pod_name"] != "ci-a" {
+		t.Errorf("running = %v", running)
 	}
 	if free := out.Runners[3]; free["workload"] != nil || free["state"] != "free" || free["state_since"] != nil {
 		t.Errorf("free = %v", free)
@@ -182,7 +182,7 @@ func TestRunnerPage(t *testing.T) {
 	}
 	body := get(t, app, "/runners/k1-001", 200)
 	for _, want := range []string{
-		"=== k1-001 ===", "Kernel:    6.6.63", "busy for 12m", "acme/foo#123", "Started: &lt;b&gt;go&lt;/b&gt;",
+		"=== k1-001 ===", "Kernel:    6.6.63", "running for 12m", "acme/foo#123", "Started: &lt;b&gt;go&lt;/b&gt;",
 		"2 workers, 1 failed (1 runner_idle)", "1 machines, 0 failed", "(running 12m0s)", "(2h0m0s)", "released",
 	} {
 		if !strings.Contains(body, want) {

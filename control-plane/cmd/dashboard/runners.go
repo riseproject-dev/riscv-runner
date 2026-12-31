@@ -17,17 +17,17 @@ import (
 
 const (
 	stateStarting    = "starting"
-	stateBusy        = "busy"
+	stateRunning     = "running"
 	stateFinishing   = "finishing"
 	stateIdle        = "idle"
 	stateFree        = "free"
 	stateCordoned    = "cordoned"
-	stateUnlabelled  = "unlabelled"
+	stateNotLabelled = "not_labelled"
 	stateNotReady    = "not_ready"
 	stateUnreachable = "unreachable"
 
 	// Pods report traffic once a minute, so a shorter window would flap.
-	mcpBusyWindow = 5 * time.Minute
+	mcpRunningWindow = 5 * time.Minute
 
 	statsWindow  = 7 * 24 * time.Hour
 	historyLimit = 50
@@ -67,7 +67,7 @@ func buildRunner(n internal.Node, pod *internal.Pod, w *internal.Worker, j *inte
 	}
 	switch {
 	case pod == nil && (n.Board == "" || n.Provider == ""):
-		r.State = stateUnlabelled
+		r.State = stateNotLabelled
 	case pod == nil && n.Cordoned:
 		r.State = stateCordoned
 	case pod == nil:
@@ -102,9 +102,9 @@ func ciState(pod internal.Pod, w *internal.Worker, j *internal.Job) (string, *ti
 		return stateFinishing, w.CompletedAt
 	case j != nil:
 		if j.JobStartedAt != nil {
-			return stateBusy, j.JobStartedAt
+			return stateRunning, j.JobStartedAt
 		}
-		return stateBusy, pod.RunnerStartedAt()
+		return stateRunning, pod.RunnerStartedAt()
 	default:
 		return stateStarting, &pod.CreationTime
 	}
@@ -121,12 +121,12 @@ func mcpState(m *internal.DashboardMachine, now time.Time) (string, *time.Time) 
 	case machineIdle(*m, now):
 		return stateIdle, m.LastTrafficAt
 	default:
-		return stateBusy, m.ReadyAt
+		return stateRunning, m.ReadyAt
 	}
 }
 
 func machineIdle(m internal.DashboardMachine, now time.Time) bool {
-	return m.LastTrafficAt != nil && now.Sub(*m.LastTrafficAt) > mcpBusyWindow
+	return m.LastTrafficAt != nil && now.Sub(*m.LastTrafficAt) > mcpRunningWindow
 }
 
 // listRunners joins nodes to their live pod, and pods to their rows.
@@ -223,7 +223,7 @@ func stateRank(r runner) int {
 		return 0
 	case r.State == stateNotReady:
 		return 1
-	case r.State == stateUnlabelled:
+	case r.State == stateNotLabelled:
 		return 2
 	case r.Cordoned:
 		return 3

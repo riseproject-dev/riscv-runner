@@ -59,7 +59,7 @@ func renderMachine(m internal.DashboardMachine, now time.Time) string {
 		if machineIdle(m, now) {
 			parts = append(parts, "(idle "+shortDuration(now.Sub(*m.LastTrafficAt))+")")
 		} else {
-			parts = append(parts, "(busy)")
+			parts = append(parts, "(running)")
 		}
 	}
 	node := "(unknown node)"

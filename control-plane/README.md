@@ -3,7 +3,7 @@
 GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocation service (`mcp`), the public dashboard (`dashboard`), and the SSH jumpbox (`jumpbox`). The first four are deployed together as Scaleway Container Functions; the jumpbox runs on a Scaleway Instance, because Serverless Containers carry HTTP only.
 
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
-- `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods. Redirects the pages it used to serve to `dashboard`.
+- `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods.
 - `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, its OAuth authorization server (`/oauth/*`, sign-in with GitHub), plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
 - `cmd/dashboard`: read-only pages about both workloads, without authentication: `/usage`, `/runners`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`. It has read-only PostgreSQL and Kubernetes credentials of its own.
 - `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`, which only answers requests signed with a jumpbox host key; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
@@ -88,7 +88,6 @@ The `Dockerfile` produces five binaries on top of `gcr.io/distroless/base-debian
 |---|:-:|---|
 | `PROD` | yes | `true` selects the `prod` schema and `*-prod` image tags; otherwise `staging`/`*-staging` |
 | `PROD_URL`, `STAGING_URL` | ghfe | URLs of the prod/staging ghfe; used by the staging proxy |
-| `DASHBOARD_URL` | scheduler | Base URL of the dashboard, which the old pages redirect to |
 | `LOGLEVEL` | no | `DEBUG`/`INFO`/`WARN`/`ERROR` (default `INFO`) |
 
 and these secrets:

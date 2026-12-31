@@ -193,9 +193,6 @@ type CIConfig struct {
 	TraceSecrets   []string
 	WebhookSecrets []string
 
-	// scheduler only: where the pages it used to serve are now.
-	DashboardURL string
-
 	GHAppOrgKey      string
 	GHAppPersonalKey string
 
@@ -222,7 +219,7 @@ func LoadGHFEConfig(getenv func(string) string) (CIConfig, error) {
 // LoadSchedulerConfig reads the scheduler configuration, like LoadGHFEConfig.
 func LoadSchedulerConfig(getenv func(string) string) (CIConfig, error) {
 	env := NewEnv(getenv)
-	cfg := CIConfig{DashboardURL: strings.TrimRight(env.Required("DASHBOARD_URL"), "/")}
+	var cfg CIConfig
 	cfg.loadShared(env)
 	cfg.LoadKube(env)
 	return cfg.finish(env)

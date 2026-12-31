@@ -40,17 +40,17 @@ A runner is a node whose architecture is `riscv64` or that carries a board label
 |---|---|---|
 | `starting` | CI | The pod exists and has no job yet |
 | `starting` | MCP | The machine is booting |
-| `busy` | CI | A job is running |
-| `busy` | MCP | SSH traffic was seen in the last 5 minutes |
+| `running` | CI | A job is running |
+| `running` | MCP | SSH traffic was seen in the last 5 minutes |
 | `idle` | MCP | No SSH traffic for more than 5 minutes |
 | `finishing` | both | The job or the machine has ended, and the pod is still there |
 | `free` | none | Ready to take a pod |
 | `cordoned` | none | Kubernetes schedules nothing on it |
-| `unlabelled` | none | The board or the provider label is missing, so no pod selects it |
+| `not_labelled` | none | The board or the provider label is missing, so no pod selects it |
 | `not_ready` | any | The node is not ready, or the device plugin offers no `riseproject.com/runner` |
 | `unreachable` | any | The node carries the `node.kubernetes.io/unreachable` taint |
 
-A cordoned node that still works shows `busy, cordoned`. In the JSON, `cordoned` is a separate field.
+A cordoned node that still works shows `running, cordoned`. In the JSON, `cordoned` is a separate field.
 
 The scheduler deletes CI pods stranded on an unreachable node, so such a node often shows `<none>`.
 

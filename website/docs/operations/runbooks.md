@@ -19,8 +19,6 @@ The [dashboard](../architecture/dashboard) serves read-only pages over its publi
 - `/workers`: paginated worker history including `failure_info` for failed pods.
 - `/stats/weekly-usage`: CI usage per week.
 
-The same paths on the scheduler URL redirect to it.
-
 Each page has a `.json` variant (`.csv` for the weekly usage). `/jobs.json` and `/workers.json` are paginated, with a GitHub-style `Link` header. Query params: `start`, `end` (`YYYY-MM-DD` or `-Xd`), `page`, `per_page` (default 100).
 
 Each job line in the HTML views renders as `[status][conclusion]  recorded_at  (duration)  labels  pod  link — job_name`. The conclusion bracket and duration are populated from `job_conclusion` / `job_started_at` / `job_completed_at`, which come from the GitHub `workflow_job` payload. `(running 12m)` appears when the job has started but is not yet finished; old rows that pre-date the timing columns omit the duration. The trailing `— job_name` is the workflow step name (e.g. `ubuntu-cpu-riscv64-native`).
