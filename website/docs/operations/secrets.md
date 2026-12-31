@@ -10,7 +10,7 @@ Where each secret lives, how the services get it, and how to change one.
 
 ## How the services get their secrets
 
-Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the source of truth. `ghfe`, `scheduler` and `mcp` read it themselves:
+Scaleway Secret Manager (project `RISE - RISC-V Runners`, `fr-par`) is the source of truth. `ghfe`, `scheduler`, `mcp` and `dashboard` read it themselves:
 
 1. The deploy job gives each container one secret: the Scaleway API key in the `SCW_SECRET_KEY` GitHub secret, as `SECRET_MANAGER_API_KEY`. It is the key the job itself deploys with.
 2. The secrets a container must read are named by ID in plain variables (`POSTGRES_URL_SECRET_ID` and so on, in [`serverless.yml`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/serverless.yml)).
@@ -35,12 +35,14 @@ Read by the services at startup:
 | Trace secret | `rise-riscv-runner-trace-api-secret` (`892d2e8c-8e73-4d55-abdd-df4f87198c01`) | `ghfe`, `trace_installation.py` | a random value |
 | Org App private key | `rise-riscv-runner-ghapp-org-private-key` (`a535d471-0ffd-4c6b-9543-838d9f199496`) | `ghfe`, `scheduler` | GitHub |
 | Personal App private key | `rise-riscv-runner-ghapp-personal-private-key` (`8d918f43-78e0-4aca-a1dd-2b566257bd5e`) | `ghfe`, `scheduler` | GitHub |
-| PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp` | Scaleway Managed Database |
+| PostgreSQL URL | `rise-riscv-runner-postgres-url` (`8c5a2dbd-4dcd-4b81-9c82-e6499dd5d84a`) | `ghfe`, `scheduler`, `mcp`, `dashboard` | Scaleway Managed Database |
 | `gh-app` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-app` (`2aad52ac-1e47-43c5-b18d-72bf700e37d5`) | staging `scheduler`, `mcp` | the staging cluster |
 | `gh-app` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-app` (`04c93d80-9ae9-4269-a089-f471dc88e5a5`) | prod `scheduler`, `mcp` | the prod cluster |
+| `gh-dashboard` kubeconfig, staging | `rise-riscv-runner-kubeconfig-staging-gh-dashboard` (`79ddfd5f-7ca0-433b-82a1-17e29dca069c`) | staging `dashboard` | the staging cluster |
+| `gh-dashboard` kubeconfig, prod | `rise-riscv-runner-kubeconfig-gh-dashboard` (`e78500e0-1af2-4a43-bb25-67c9fc2a00b0`) | prod `dashboard` | the prod cluster |
 | MCP sign-in client secret | `rise-riscv-runner-mcp-github-client-secret` (`b72f26dd-ac76-4bd4-9c51-a1c6ca452b5c`) | `mcp` | GitHub (the MCP sign-in App) |
 | MCP sign-in private key | `rise-riscv-runner-mcp-github-private-key` (`e122bff2-8276-48ce-8657-4ae42e840d1f`) | `mcp` | GitHub (the MCP sign-in App) |
-| Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
+| Scaleway API key | `rise-riscv-runner-scw-api-key` (`8e2b3847-2788-4d2d-9c63-7435f09e2249`); given to the containers by the deploy | `ghfe`, `scheduler`, `mcp`, `dashboard` | Scaleway IAM (the CI application, `6181e0c1-45c5-4a94-8fe4-389deabd5b58`) |
 
 GitHub organization secrets (`riseproject-dev`, visible to `riscv-runner` only), read by the workflows themselves:
 
@@ -240,9 +242,17 @@ The database only accepts connections from the private network, so `psql` runs o
 
 ## Kubernetes
 
-Each cluster issues two credentials: the `gh-app` kubeconfig (read by `scheduler` and `mcp`) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`). Kubernetes cannot revoke a client certificate, so the change issues certificates for new user names (`gh-app-<time>`, `gh-deploy-<time>`), gives them the rights, then takes the rights away from the old names.
+Each cluster issues three credentials: the `gh-app` kubeconfig (read by `scheduler` and `mcp`), the `gh-dashboard` kubeconfig (read by `dashboard`) and the `gh-deploy` kubeconfig (a GitHub secret, used by `deploy-runner.yml`). Kubernetes cannot revoke a client certificate, so the change issues certificates for new user names (`gh-app-<time>`, `gh-dashboard-<time>`, `gh-deploy-<time>`), gives them the rights, then takes the rights away from the old names.
 
 Do the whole section for one cluster, then again for the other.
+
+If the dashboard has no credential to replace, skip the commands that use `gh-dashboard.old`, and do this once step 2 is done. The first command is for a missing secret (put its ID in `serverless.yml`, as the `dashboard-kubeconfig-secret-id` of the stage), the others for missing rights:
+
+```bash
+scw secret secret create name=$DASHBOARD_NAME project-id=03a2e06e-e7c1-45a6-9f05-775d813c2e28 region=fr-par
+ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrole gh-dashboard-reader --verb=get,list --resource=nodes,pods,events
+ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-dashboard-reader-binding --clusterrole=gh-dashboard-reader --user=gh-dashboard
+```
 
 1. Choose the cluster. For staging:
 
@@ -250,6 +260,7 @@ Do the whole section for one cluster, then again for the other.
    CP_NAME=riscv-runner-control-plane-staging-0
    APP_SECRET=2aad52ac-1e47-43c5-b18d-72bf700e37d5
    DEPLOY_SECRET=a8b0d918-39fa-4c1a-827c-2849ac4d43e1
+   DASHBOARD_NAME=rise-riscv-runner-kubeconfig-staging-gh-dashboard
    ```
 
    For prod:
@@ -258,6 +269,7 @@ Do the whole section for one cluster, then again for the other.
    CP_NAME=riscv-runner-control-plane-0
    APP_SECRET=04c93d80-9ae9-4269-a089-f471dc88e5a5
    DEPLOY_SECRET=a37829b7-3482-4615-86a2-745c8d740aab
+   DASHBOARD_NAME=rise-riscv-runner-kubeconfig-gh-dashboard
    ```
 
 2. Find its control plane. It prints an IP address:
@@ -272,11 +284,18 @@ Do the whole section for one cluster, then again for the other.
    STAMP=$(date -u +%Y%m%d%H%M); echo $STAMP
    ```
 
+4. Find the secret of the dashboard. It prints an ID:
+
+   ```bash
+   DASHBOARD_SECRET=$(scw secret secret list name=$DASHBOARD_NAME region=fr-par -o json | jq -er '.[0].id'); echo $DASHBOARD_SECRET
+   ```
+
 5. Save the current kubeconfigs, to check at the end that they are refused:
 
    ```bash
    scw secret version access $APP_SECRET revision=latest_enabled raw=true region=fr-par > gh-app.old
    scw secret version access $DEPLOY_SECRET revision=latest_enabled raw=true region=fr-par > gh-deploy.old
+   scw secret version access $DASHBOARD_SECRET revision=latest_enabled raw=true region=fr-par > gh-dashboard.old
    ```
 
 6. Issue the new kubeconfigs:
@@ -284,12 +303,13 @@ Do the whole section for one cluster, then again for the other.
    ```bash
    ssh root@$CP kubeadm kubeconfig user --client-name=gh-app-$STAMP > gh-app.new
    ssh root@$CP kubeadm kubeconfig user --client-name=gh-deploy-$STAMP > gh-deploy.new
+   ssh root@$CP kubeadm kubeconfig user --client-name=gh-dashboard-$STAMP > gh-dashboard.new
    ```
 
 7. Point them at the public address of the control plane:
 
    ```bash
-   sed -i -E "s|server: .*|server: https://$CP:6443|" gh-app.new gh-deploy.new
+   sed -i -E "s|server: .*|server: https://$CP:6443|" gh-app.new gh-deploy.new gh-dashboard.new
    ```
 
 8. Give the new users their rights. The old users keep theirs for now:
@@ -298,14 +318,17 @@ Do the whole section for one cluster, then again for the other.
    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-app-edit-binding --user=gh-app-$STAMP
    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-app-node-reader-binding --user=gh-app-$STAMP
    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-deploy-cluster-admin-binding --user=gh-deploy-$STAMP
+   ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf set subject clusterrolebinding gh-dashboard-reader-binding --user=gh-dashboard-$STAMP
    ```
 
-9. Check the new kubeconfigs. Each of these must print `yes`:
+9. Check the new kubeconfigs. Each of these must print `yes`, except the last one, which must print `no`:
 
    ```bash
    kubectl --kubeconfig gh-app.new auth can-i create pods
    kubectl --kubeconfig gh-app.new auth can-i list nodes
    kubectl --kubeconfig gh-deploy.new auth can-i '*' '*'
+   kubectl --kubeconfig gh-dashboard.new auth can-i list pods
+   kubectl --kubeconfig gh-dashboard.new auth can-i get secrets
    ```
 
 10. Store them. The `gh-deploy` one also goes to GitHub:
@@ -313,9 +336,10 @@ Do the whole section for one cluster, then again for the other.
     ```bash
     scw secret version create $APP_SECRET data=@gh-app.new region=fr-par
     scw secret version create $DEPLOY_SECRET data=@gh-deploy.new region=fr-par
+    scw secret version create $DASHBOARD_SECRET data=@gh-dashboard.new region=fr-par
     ```
 
-11. [Deploy](#deploy). `scheduler` and `mcp` now use the new `gh-app` kubeconfig:
+11. [Deploy](#deploy). `scheduler` and `mcp` now use the new `gh-app` kubeconfig, and `dashboard` the new `gh-dashboard` one:
 
     ```bash
     gh workflow run deploy-control-plane.yml --repo riseproject-dev/riscv-runner --ref main
@@ -327,12 +351,13 @@ Do the whole section for one cluster, then again for the other.
     ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-app-edit-binding --clusterrole=edit --user=gh-app-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
     ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-app-node-reader-binding --clusterrole=gh-app-node-reader --user=gh-app-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
     ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-deploy-cluster-admin-binding --clusterrole=cluster-admin --user=gh-deploy-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
+    ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf create clusterrolebinding gh-dashboard-reader-binding --clusterrole=gh-dashboard-reader --user=gh-dashboard-$STAMP --dry-run=client -o yaml | ssh root@$CP kubectl --kubeconfig /etc/kubernetes/admin.conf replace -f -
     ```
 
-13. Put the new names in `/etc/kubernetes/clusterroles.yml` too, so that applying that file again does not bring the old users back. The second command must print three lines:
+13. Put the new names in `/etc/kubernetes/clusterroles.yml` too, so that applying that file again does not bring the old users back. The second command must print four lines:
 
     ```bash
-    ssh root@$CP "sed -i -E 's/name: gh-(app|deploy)(-[0-9]+)?\$/name: gh-\1-$STAMP/' /etc/kubernetes/clusterroles.yml"
+    ssh root@$CP "sed -i -E 's/name: gh-(app|deploy|dashboard)(-[0-9]+)?\$/name: gh-\1-$STAMP/' /etc/kubernetes/clusterroles.yml"
     ssh root@$CP grep -n "name: gh-.*-$STAMP" /etc/kubernetes/clusterroles.yml
     ```
 
@@ -341,21 +366,24 @@ Do the whole section for one cluster, then again for the other.
     ```bash
     kubectl --kubeconfig gh-app.old auth can-i create pods
     kubectl --kubeconfig gh-deploy.old auth can-i '*' '*'
+    kubectl --kubeconfig gh-dashboard.old auth can-i list pods
     ```
 
-15. Delete the old versions from Secret Manager. For each of the two secrets, list the versions, then delete every revision except the highest one:
+15. Delete the old versions from Secret Manager. For each of the three secrets, list the versions, then delete every revision except the highest one:
 
     ```bash
     scw secret version list $APP_SECRET region=fr-par
     scw secret version delete $APP_SECRET revision=<number> region=fr-par
     scw secret version list $DEPLOY_SECRET region=fr-par
     scw secret version delete $DEPLOY_SECRET revision=<number> region=fr-par
+    scw secret version list $DASHBOARD_SECRET region=fr-par
+    scw secret version delete $DASHBOARD_SECRET revision=<number> region=fr-par
     ```
 
 16. Remove the files before doing the other cluster:
 
     ```bash
-    rm gh-app.old gh-app.new gh-deploy.old gh-deploy.new
+    rm gh-app.old gh-app.new gh-deploy.old gh-deploy.new gh-dashboard.old gh-dashboard.new
     ```
 
 The old certificates stay valid until they expire (one year after they were issued) but carry no rights. Never put an old user name back in a binding.

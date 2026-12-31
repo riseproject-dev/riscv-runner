@@ -10,13 +10,16 @@ Day-to-day operational tasks for the service.
 
 ## Inspecting live state
 
-The scheduler exposes read-only HTML dashboards over the public function URL:
+The [dashboard](../architecture/dashboard) serves read-only pages over its public function URL:
 
-- `/usage` — active jobs and workers grouped by `(entity_id, labels)`. Useful for "is anything currently running".
-- `/jobs` (alias `/history`) — paginated job history with status filtering.
-- `/workers` — paginated worker history including `failure_info` for failed pods.
+- `/usage`: active CI jobs and workers and MCP machines, grouped by user. Useful for "is anything currently running".
+- `/runners`: every RISC-V node, with what it is doing. Nodes with a problem come first.
+- `/runners/<node>`: one node, with its current pod, its last 7 days and its last 50 runs.
+- `/jobs` (alias `/history`): paginated job history with status filtering.
+- `/workers`: paginated worker history including `failure_info` for failed pods.
+- `/stats/weekly-usage`: CI usage per week.
 
-Each page has a `.json` variant returning paginated JSON with a GitHub-style `Link` header. Query params: `start`, `end` (`YYYY-MM-DD` or `-Xd`), `page`, `per_page` (default 100).
+Each page has a `.json` variant (`.csv` for the weekly usage). `/jobs.json` and `/workers.json` are paginated, with a GitHub-style `Link` header. Query params: `start`, `end` (`YYYY-MM-DD` or `-Xd`), `page`, `per_page` (default 100).
 
 Each job line in the HTML views renders as `[status][conclusion]  recorded_at  (duration)  labels  pod  link — job_name`. The conclusion bracket and duration are populated from `job_conclusion` / `job_started_at` / `job_completed_at`, which come from the GitHub `workflow_job` payload. `(running 12m)` appears when the job has started but is not yet finished; old rows that pre-date the timing columns omit the duration. The trailing `— job_name` is the workflow step name (e.g. `ubuntu-cpu-riscv64-native`).
 
@@ -81,11 +84,20 @@ FROM staging.workers
 WHERE status = 'failed'
   AND completed_at > now() - interval '24 hours'
 GROUP BY 1;
+
+-- MCP allocations refused in the last 30 days (older ones are deleted)
+SELECT t.description, m.config, m.finish_reason, COUNT(*), MAX(m.created_at) AS last
+FROM "mcp-staging".machines m
+JOIN "mcp-staging".tokens t ON t.id = m.token_id
+WHERE m.status = 'failed'
+  AND m.finish_reason IN ('no_capacity', 'quota_exceeded')
+GROUP BY 1, 2, 3
+ORDER BY 4 DESC;
 ```
 
 `failure_info->>'reason'` values: `pod_failed` (Kubernetes `Failed` phase), `pod_stuck_pending` (never reached Running), `runner_never_registered` (Running but never appeared in the GitHub API), `runner_idle` (registered with GitHub but stayed idle past the timeout), `node_unreachable` (pod was stranded on a node tainted with `node.kubernetes.io/unreachable`).
 
-Substitute `prod.` for `staging.` when inspecting the production schema.
+Substitute `prod.` for `staging.`, and `"mcp-prod"` for `"mcp-staging"`, when inspecting the production schemas.
 
 ## Debugging an installation
 

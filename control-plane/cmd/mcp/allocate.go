@@ -59,9 +59,14 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 		return AllocateOutput{}, err
 	}
 	if active >= quota.MaxMachines {
+		a.recordRefusal(ctx, tok, cfg, internal.MCPFinishQuota)
 		return AllocateOutput{}, errorf(codeQuotaExceeded, "%d of %d machines in use, release one first", active, quota.MaxMachines)
 	}
 	if err := a.checkCapacity(ctx, cfg); err != nil {
+		var te *toolError
+		if errors.As(err, &te) && te.Code == codeNoCapacity {
+			a.recordRefusal(ctx, tok, cfg, internal.MCPFinishNoCapacity)
+		}
 		return AllocateOutput{}, err
 	}
 
@@ -93,6 +98,14 @@ func (a *App) allocate(ctx context.Context, req *mcp.CallToolRequest, in Allocat
 	}
 	conn := buildConnection(a.Config, m.PodName, keys.agent, keys.host.Authorized)
 	return AllocateOutput{Machine: toMachine(m), Connection: &conn}, nil
+}
+
+// recordRefusal only keeps history, so its failure does not change the answer.
+func (a *App) recordRefusal(ctx context.Context, tok internal.MCPToken, cfg internal.MCPMachineConfig, reason internal.MCPFinishReason) {
+	name := a.Config.NewPodName(internal.WorkloadMCP)
+	if err := a.DB.InsertRefusal(context.WithoutCancel(ctx), name, tok.ID, cfg.Name, reason, a.Now()); err != nil {
+		slog.Warn("Record refusal failed", "token_id", tok.ID, "config", cfg.Name, "reason", reason, "err", err)
+	}
 }
 
 func (a *App) checkCapacity(ctx context.Context, cfg internal.MCPMachineConfig) error {
@@ -136,6 +149,7 @@ func (a *App) reserveMachine(ctx context.Context, tok internal.MCPToken, quota i
 		case errors.Is(err, internal.ErrDuplicatePodName):
 			slog.Warn("Machine name collision, regenerating", "pod_name", m.PodName)
 		case errors.Is(err, internal.ErrMCPQuotaExceeded):
+			a.recordRefusal(ctx, tok, cfg, internal.MCPFinishQuota)
 			return internal.MCPMachine{}, errorf(codeQuotaExceeded, "machine quota of %d reached, release one first", quota.MaxMachines)
 		default:
 			return internal.MCPMachine{}, err

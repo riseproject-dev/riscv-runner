@@ -42,6 +42,7 @@ const (
 	MCPFinishMaxLifetime  MCPFinishReason = "max_lifetime"
 	MCPFinishPodFailed    MCPFinishReason = "pod_failed"
 	MCPFinishNoCapacity   MCPFinishReason = "no_capacity"
+	MCPFinishQuota        MCPFinishReason = "quota_exceeded"
 )
 
 // MCPUserConfig is what a token may allocate: how many machines, for how
@@ -313,8 +314,9 @@ func (d *pgMCPDB) Close() { d.pool.Close() }
 
 func (d *pgMCPDB) q(ctx context.Context) queryer { return queryerFor(ctx, d.pool) }
 
-const machineColumns = `pod_name, token_id, config, status::text, agent_key_fp, agent_public_key,
-	pod_key_fp, pod_token_hash, host_public_key, k8s_node, created_at, ready_at,
+// The keys are NULL on a refusal.
+const machineColumns = `pod_name, token_id, config, status::text, COALESCE(agent_key_fp, ''), COALESCE(agent_public_key, ''),
+	COALESCE(pod_key_fp, ''), pod_token_hash, COALESCE(host_public_key, ''), k8s_node, created_at, ready_at,
 	tunnel_seen_at, lease_deadline, hard_deadline, finished_at, finish_reason`
 
 const activeMachine = `status IN ('provisioning', 'ready')`
@@ -363,6 +365,8 @@ func (d *pgMCPDB) updateMachine(ctx context.Context, sql string, args ...any) (M
 	return m, err
 }
 
+const mcpTokenDescriptionPrefix = "GitHub user "
+
 const tokenColumns = `t.id, t.description, t.disabled, t.github_id`
 
 func scanToken(row pgx.Row, extra ...any) (MCPToken, bool, error) {
@@ -380,7 +384,7 @@ func (d *pgMCPDB) EnsureGitHubToken(ctx context.Context, githubID int64, login s
 		INSERT INTO tokens AS t (id, github_id, description) VALUES ($1, $2, $3)
 		ON CONFLICT (github_id) DO UPDATE SET description = EXCLUDED.description
 		RETURNING `+tokenColumns,
-		"gh-"+strconv.FormatInt(githubID, 10), githubID, "GitHub user "+login))
+		"gh-"+strconv.FormatInt(githubID, 10), githubID, mcpTokenDescriptionPrefix+login))
 	return t, err
 }
 
@@ -560,6 +564,22 @@ func (d *pgMCPDB) InsertMachine(ctx context.Context, m MCPMachine, maxMachines i
 		return ErrDuplicatePodName
 	}
 	return tx.Commit(ctx)
+}
+
+func (d *pgMCPDB) InsertRefusal(ctx context.Context, podName, tokenID, config string, reason MCPFinishReason, now time.Time) error {
+	_, err := d.q(ctx).Exec(ctx, `
+		INSERT INTO machines (pod_name, token_id, config, status, created_at, lease_deadline,
+		                      hard_deadline, finished_at, finish_reason)
+		VALUES ($1, $2, $3, 'failed', $4, $4, $4, $4, $5)
+	`, podName, tokenID, config, now, string(reason))
+	return err
+}
+
+func (d *pgMCPDB) PruneRefusals(ctx context.Context, before time.Time) error {
+	_, err := d.q(ctx).Exec(ctx, `
+		DELETE FROM machines WHERE status = 'failed' AND agent_key_fp IS NULL AND created_at < $1
+	`, before)
+	return err
 }
 
 func (d *pgMCPDB) GetMachine(ctx context.Context, podName string) (MCPMachine, bool, error) {

@@ -19,9 +19,23 @@ const (
 
 // Node is the subset of K8s node state we consume.
 type Node struct {
-	Name   string
-	Taints []NodeTaint
+	Name     string
+	Arch     string
+	Board    string // "" until the device plugin has labelled the node
+	Provider string // "" until someone has labelled the node by hand
+	Kernel   string
+	Taints   []NodeTaint
+	Cordoned bool
+	Ready    bool
+	// ReadySince is when Ready last changed, nil when never reported.
+	ReadySince *time.Time
+	// Slots is the allocatable runner resource. It is 0 when the device
+	// plugin is not running.
+	Slots int
 }
+
+// IsRunner tells the RISC-V machines from the control plane nodes.
+func (n Node) IsRunner() bool { return n.Arch == "riscv64" || n.Board != "" }
 
 // NodeTaint mirrors corev1.Taint but stays caller-typed.
 type NodeTaint struct {
@@ -134,8 +148,6 @@ type CIDB interface {
 	JobExistsForPod(ctx context.Context, podName string) (bool, error)
 	GetActiveJobs(ctx context.Context) ([]Job, error)
 	GetPendingJobs(ctx context.Context) ([]Job, error)
-	GetAllJobs(ctx context.Context, start, end string, page, perPage int) ([]Job, int, error)
-	GetWeeklyEntityUsage(ctx context.Context) ([]WeeklyEntityUsage, error)
 
 	// Pool / capacity helpers
 	GetPoolDemand(ctx context.Context, entityID int64, labels []string) (int, int, error)
@@ -147,9 +159,6 @@ type CIDB interface {
 	MarkWorkerCompleted(ctx context.Context, podName, node string, completedAt *time.Time) error
 	MarkWorkerFailed(ctx context.Context, podName, node string, info FailureInfo, completedAt *time.Time) error
 	MarkWorkerOrphaned(ctx context.Context, podName string) error
-	GetActiveJobsAndWorkers(ctx context.Context) ([]Job, []Worker, error)
-	GetActiveWorkers(ctx context.Context) ([]Worker, error)
-	GetAllWorkers(ctx context.Context, start, end string, page, perPage int) ([]Worker, int, error)
 	GetWorkersForReconcile(ctx context.Context, terminalLookback time.Duration) ([]Worker, error)
 
 	// Installation events
@@ -162,6 +171,33 @@ type CIDB interface {
 	// Scheduler critical section: LOCK TABLE workers IN EXCLUSIVE MODE for the
 	// duration of fn. Nested DB calls on the same DB run within that transaction.
 	WithWorkerLock(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// DashboardDB is the read-only persistence surface of the dashboard, over the
+// tables of both workloads.
+type DashboardDB interface {
+	Close()
+
+	GetActiveJobsAndWorkers(ctx context.Context) ([]Job, []Worker, error)
+	GetAllJobs(ctx context.Context, start, end string, page, perPage int) ([]Job, int, error)
+	GetAllWorkers(ctx context.Context, start, end string, page, perPage int) ([]Worker, int, error)
+	GetWeeklyEntityUsage(ctx context.Context) ([]WeeklyEntityUsage, error)
+
+	GetActiveMachines(ctx context.Context) ([]DashboardMachine, error)
+	GetJobsByPods(ctx context.Context, podNames []string) ([]Job, error)
+	GetWorkersByPods(ctx context.Context, podNames []string) ([]Worker, error)
+	GetMachinesByPods(ctx context.Context, podNames []string) ([]DashboardMachine, error)
+	// GetNodeRuns returns the workers and machines created since then on a
+	// node, newest first.
+	GetNodeRuns(ctx context.Context, node string, since time.Time, limit int) ([]NodeRun, error)
+}
+
+// DashboardKube is the read-only part of KubeClient, all that the dashboard's
+// kubeconfig allows.
+type DashboardKube interface {
+	ListPods(ctx context.Context) ([]Pod, error)
+	ListNodes(ctx context.Context) ([]Node, error)
+	GetPodEvents(ctx context.Context, podName string) ([]PodEvent, error)
 }
 
 // MCPDB is the persistence surface of the MCP workload, on the
@@ -210,6 +246,9 @@ type MCPDB interface {
 	// name is taken by either workload, ErrQuotaExceeded when the token is
 	// at maxMachines (checked under a lock on the token row).
 	InsertMachine(ctx context.Context, m MCPMachine, maxMachines int) error
+	// InsertRefusal records an allocation refused before it had keys or a pod.
+	InsertRefusal(ctx context.Context, podName, tokenID, config string, reason MCPFinishReason, now time.Time) error
+	PruneRefusals(ctx context.Context, before time.Time) error
 
 	GetMachine(ctx context.Context, podName string) (MCPMachine, bool, error)
 	GetMachineByPodTokenHash(ctx context.Context, hash []byte) (MCPMachine, bool, error)

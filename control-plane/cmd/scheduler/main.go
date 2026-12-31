@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-// Command scheduler runs the reconciliation loop + the read-only HTTP
-// dashboards (/usage, /history, /jobs, /workers, /stats/weekly-usage).
+// Command scheduler runs the reconciliation loop.
 package main
 
 import (
@@ -110,6 +109,15 @@ func runSchedulerIteration(ctx context.Context, a *App) {
 	if err != nil {
 		slog.Error("Scheduler error", "err", err)
 	}
+}
+
+func (a *App) Routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok"))
+	})
+	return mux
 }
 
 // App carries scheduler runtime dependencies.

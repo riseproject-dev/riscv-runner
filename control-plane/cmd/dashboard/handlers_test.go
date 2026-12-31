@@ -15,7 +15,7 @@ import (
 // TestWorkers_PaginationAndLinkHeader locks invariant caf0e8a: /workers.json
 // emits the GitHub-style Link header with rel="next"/"prev".
 func TestWorkers_PaginationAndLinkHeader(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	for i := 0; i < 250; i++ {
 		db.Workers = append(db.Workers, internal.Worker{PodName: "p", Status: "completed"})
 	}
@@ -61,7 +61,7 @@ func TestWorkers_PaginationAndLinkHeader(t *testing.T) {
 
 // TestHandlers_HealthOK is a smoke test for /health.
 func TestHandlers_HealthOK(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	r := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()
 	app.handleHealth(w, r)
@@ -70,15 +70,15 @@ func TestHandlers_HealthOK(t *testing.T) {
 	}
 }
 
-// TestRoutes_AllPathsServed asserts every scheduler route is wired.
+// TestRoutes_AllPathsServed asserts every route is wired.
 func TestRoutes_AllPathsServed(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	mux := app.Routes()
-	for _, path := range []string{"/health", "/usage", "/usage.json", "/history", "/history.json", "/jobs", "/jobs.json", "/workers", "/workers.json", "/stats/weekly-usage", "/stats/weekly-usage.csv"} {
+	for _, path := range []string{"/health", "/usage", "/usage.json", "/history", "/history.json", "/jobs", "/jobs.json", "/workers", "/workers.json", "/stats/weekly-usage", "/stats/weekly-usage.csv", "/runners", "/runners.json"} {
 		r := httptest.NewRequest("GET", path, nil)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		if w.Code >= 500 {
+		if w.Code != 200 {
 			t.Errorf("%s: status=%d body=%q", path, w.Code, w.Body.String())
 		}
 	}
@@ -103,7 +103,7 @@ func TestWantsJSON(t *testing.T) {
 
 // TestUsage_JSONReturnsActiveJobsAndWorkers covers the JSON branch.
 func TestUsage_JSONReturnsActiveJobsAndWorkers(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	db.Jobs = []internal.Job{{JobID: 1, EntityID: 9, EntityName: "acme", EntityType: "Organization", JobLabels: []byte(`["x"]`), K8sSelector: internal.NodeSelector{Board: "scw"}}}
 	db.Workers = []internal.Worker{{PodName: "p", EntityID: 9, EntityName: "acme", EntityType: "Organization", JobLabels: []byte(`["x"]`), K8sSelector: internal.NodeSelector{Board: "scw"}}}
 	r := httptest.NewRequest("GET", "/usage.json", nil)
@@ -126,7 +126,7 @@ func TestUsage_JSONReturnsActiveJobsAndWorkers(t *testing.T) {
 
 // TestUsage_HTMLGroupsAndOrdering covers the HTML branch including grouping.
 func TestUsage_HTMLGroupsAndOrdering(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	now := time.Now().UTC()
 	db.Jobs = []internal.Job{
 		{JobID: 2, EntityID: 1, EntityName: "a", EntityType: "Organization", JobLabels: []byte(`["x"]`), K8sSelector: internal.NodeSelector{Board: "p1"}, CreatedAt: now.Add(-time.Minute)},
@@ -143,7 +143,7 @@ func TestUsage_HTMLGroupsAndOrdering(t *testing.T) {
 		t.Fatalf("status=%d body=%q", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
-	for _, want := range []string{"a /", "b /", "Jobs (2):", "Workers (1):", "p1", "p2"} {
+	for _, want := range []string{"=== a ===", "=== b ===", "[CI]", "Jobs (2):", "Workers (1):", "p1", "p2"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("expected %q in:\n%s", want, body)
 		}
@@ -156,7 +156,7 @@ func TestUsage_HTMLGroupsAndOrdering(t *testing.T) {
 
 // TestUsage_NoActive covers the empty branch.
 func TestUsage_NoActive(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	r := httptest.NewRequest("GET", "/usage", nil)
 	w := httptest.NewRecorder()
 	app.handleUsage(w, r)
@@ -167,7 +167,7 @@ func TestUsage_NoActive(t *testing.T) {
 
 // TestUsage_DBError covers the 500 branch.
 func TestUsage_DBError(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	db.OnGetActiveJobsAndWorkers = func() ([]internal.Job, []internal.Worker, error) { return nil, nil, errBoom }
 	r := httptest.NewRequest("GET", "/usage", nil)
 	w := httptest.NewRecorder()
@@ -179,7 +179,7 @@ func TestUsage_DBError(t *testing.T) {
 
 // TestHistory_RendersJobs covers /history HTML + the no-jobs branch.
 func TestHistory_RendersJobs(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	db.Jobs = []internal.Job{{JobID: 7, Status: "completed", EntityName: "acme", RepoFullName: "acme/r", K8sSelector: internal.NodeSelector{Board: "scaleway-em-rv1"}}}
 
 	r := httptest.NewRequest("GET", "/history", nil)
@@ -222,7 +222,7 @@ func TestHistory_RendersJobs(t *testing.T) {
 
 // TestWorkers_EmptyMessage covers the no-rows branch.
 func TestWorkers_EmptyMessage(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	r := httptest.NewRequest("GET", "/workers", nil)
 	w := httptest.NewRecorder()
 	app.handleWorkers(w, r)
@@ -233,7 +233,7 @@ func TestWorkers_EmptyMessage(t *testing.T) {
 
 // TestWorkers_DBError covers /workers 500.
 func TestWorkers_DBError(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	db.OnGetAllWorkers = func(string, string, int, int) ([]internal.Worker, int, error) { return nil, 0, errBoom }
 	r := httptest.NewRequest("GET", "/workers", nil)
 	w := httptest.NewRecorder()
@@ -271,7 +271,7 @@ func TestParsePageParams(t *testing.T) {
 
 // TestJobs_InvalidParam triggers the 400 path through the handler.
 func TestJobs_InvalidParam(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	r := httptest.NewRequest("GET", "/jobs?start=junk", nil)
 	w := httptest.NewRecorder()
 	app.handleJobs(w, r)
@@ -281,7 +281,7 @@ func TestJobs_InvalidParam(t *testing.T) {
 }
 
 func TestWorkers_InvalidParam(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	r := httptest.NewRequest("GET", "/workers?page=abc", nil)
 	w := httptest.NewRecorder()
 	app.handleWorkers(w, r)
@@ -292,7 +292,7 @@ func TestWorkers_InvalidParam(t *testing.T) {
 
 // TestStatsWeeklyUsage_CSVRendersRows covers the CSV body and headers.
 func TestStatsWeeklyUsage_CSVRendersRows(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	week := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	db.OnGetWeeklyEntityUsage = func() ([]internal.WeeklyEntityUsage, error) {
 		return []internal.WeeklyEntityUsage{
@@ -316,7 +316,7 @@ func TestStatsWeeklyUsage_CSVRendersRows(t *testing.T) {
 
 // TestStatsWeeklyUsage_HTMLRendersRows covers the HTML branch.
 func TestStatsWeeklyUsage_HTMLRendersRows(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	week := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 	db.OnGetWeeklyEntityUsage = func() ([]internal.WeeklyEntityUsage, error) {
 		return []internal.WeeklyEntityUsage{
@@ -342,7 +342,7 @@ func TestStatsWeeklyUsage_HTMLRendersRows(t *testing.T) {
 
 // TestStatsWeeklyUsage_HTMLEmpty covers the no-rows branch.
 func TestStatsWeeklyUsage_HTMLEmpty(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	r := httptest.NewRequest("GET", "/stats/weekly-usage", nil)
 	w := httptest.NewRecorder()
 	app.handleStatsWeeklyUsage(w, r)
@@ -353,7 +353,7 @@ func TestStatsWeeklyUsage_HTMLEmpty(t *testing.T) {
 
 // TestStatsWeeklyUsage_DBError covers the 500 branch, shared by both renderings.
 func TestStatsWeeklyUsage_DBError(t *testing.T) {
-	app, db, _, _ := schedTestApp()
+	app, db, _ := dashTestApp()
 	db.OnGetWeeklyEntityUsage = func() ([]internal.WeeklyEntityUsage, error) { return nil, errBoom }
 	for _, path := range []string{"/stats/weekly-usage", "/stats/weekly-usage.csv"} {
 		r := httptest.NewRequest("GET", path, nil)
@@ -367,7 +367,7 @@ func TestStatsWeeklyUsage_DBError(t *testing.T) {
 
 // TestWritePreProdSuffix covers the Prod branch of writePre.
 func TestWritePreProdSuffix(t *testing.T) {
-	app, _, _, _ := schedTestApp()
+	app, _, _ := dashTestApp()
 	app.Config.Prod = true
 	w := httptest.NewRecorder()
 	app.writePre(w, "Title", []string{"line1"})
