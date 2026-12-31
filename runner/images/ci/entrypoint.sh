@@ -102,7 +102,7 @@ write_setup_info() (
     file=/home/runner/actions-runner/cached/${RUNNER_VERSION}/.setup_info
     . /etc/os-release
 
-    provisioner=$'RISE RISC-V Runners\nhttps://riscv-runners.riseproject.dev/'
+    provisioner=$'RISE RISC-V Runners\nhttps://ci.riseproject.dev'
     os="${NAME}"$'\n'"${VERSION_ID}"$'\n'"${VERSION}"
     image="Image: ubuntu-${VERSION_ID}-riscv"$'\n'"Version: ${RUNNER_IMAGE_VERSION:-unknown}"
     image+=$'\n''Included Software: https://riscv-runners.riseproject.dev/docs/architecture/images'
