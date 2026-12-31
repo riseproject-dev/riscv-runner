@@ -337,6 +337,7 @@ jobs:
           echo "runner_id=$(jq -r .runner.id _jit.json)" >> "$GITHUB_OUTPUT"
           jq -r .encoded_jit_config _jit.json > .jitconfig
           rm _jit.json
+          echo "registered_at=$(date +%s%3N)" >> "$GITHUB_OUTPUT"
 
       # Mirrors the pod spec in control-plane/internal/k8s.go, except for host
       # networking: the outer dockerd already owns docker0 in the host netns.
@@ -349,6 +350,8 @@ jobs:
             -v /var/lib/docker \
             -e RUNNER_WAIT_FOR_DOCKER_IN_SECONDS=60 \
             -e RUNNER_JITCONFIG \
+            -e RUNNER_BOARD \
+            -e RUNNER_TIMINGS="runner-registered=${{ steps.register.outputs.registered_at }},pod-created=$(date +%s%3N)" \
             "$RUNNER_IMAGE"
           unset RUNNER_JITCONFIG
           for _ in $(seq 300); do
@@ -362,6 +365,13 @@ jobs:
             exit 1
           fi
           echo "✅ The built image is listening for jobs"
+          RUNNER_VERSION=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$RUNNER_IMAGE" | sed -n 's/^RUNNER_VERSION=//p')
+          if ! docker exec "$RUNNER_LABEL" cat "/home/runner/actions-runner/cached/$RUNNER_VERSION/.setup_info" \
+              | jq -e 'length == 5 and all(.[]; .Detail != "")' > /dev/null; then
+            echo "❌ The built image did not write a complete .setup_info"
+            exit 1
+          fi
+          echo "✅ The built image wrote .setup_info"
           RC=$(timeout 1800 docker wait "$RUNNER_LABEL") || RC=timeout
           docker logs "$RUNNER_LABEL" 2>&1
           [ "$RC" = 0 ] || { echo "❌ The built image exited with $RC"; exit 1; }
