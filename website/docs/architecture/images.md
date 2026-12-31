@@ -58,8 +58,23 @@ The image aims to track the [official GitHub Actions Ubuntu runner images](https
 1. Verifies the container runs as the `runner` user in `/home/runner`.
 2. Starts the shared [`start-dockerd.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/start-dockerd.sh) in the background. That script detects iptables legacy vs nf_tables, then runs `containerd` and `dockerd --mtu=1450` until SIGTERM.
 3. Requires `RUNNER_VERSION` and `RUNNER_JITCONFIG` env vars.
-4. Launches `run.sh --jitconfig "$RUNNER_JITCONFIG"`.
-5. Forwards SIGTERM to the runner; a cleanup trap stops `start-dockerd.sh`, which stops `dockerd` and `containerd`.
+4. Writes `.setup_info` in the runner's directory (see below).
+5. Launches `run.sh --jitconfig "$RUNNER_JITCONFIG"`.
+6. Forwards SIGTERM to the runner; a cleanup trap stops `start-dockerd.sh`, which stops `dockerd` and `containerd`.
+
+### Set up job
+
+The runner prints each entry of `.setup_info`, a JSON array of `Group` and `Detail`, as a group in the "Set up job" step of a job. [`ci/setup-info.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/setup-info.sh) generates it:
+
+| Group | Content |
+|------|------|
+| Runner Image Provisioner, Operating System, Runner Image | The same groups as on GitHub-hosted runners. The image version is the tag it was built with (`sha-<sha>`). |
+| Runner Instance | Board, device-tree model, node, kernel, ISA string, CPU, RAM, free disk, runner and Docker versions. |
+| Timings | One row per provisioning step, with the time since the previous step and since the first. |
+
+The scheduler passes the board in `RUNNER_BOARD` and its steps in `RUNNER_TIMINGS` (`step=unix_ms,...`): `job-created`, `job-received`, `runner-requested`, `runner-registered` and `pod-created`. The entrypoint adds `container-started`, then rewrites the file with `docker-ready` once `dockerd` answers. The time between `pod-created` and `container-started` is the scheduling of the pod and the pull of the image.
+
+The `job-*` rows are for the job the runner was provisioned for. GitHub assigns a runner to any queued job with the same labels, so the job that prints the table can be another one.
 
 The image creates a non-root `runner` user with passwordless sudo. All workflow steps run inside this single container. The pod runs with `privileged: true` and host network so the in-pod Docker daemon can program iptables and bridge devices.
 
@@ -122,6 +137,7 @@ ghcr.io/riseproject-dev/riscv-runner
 | [`start-dockerd.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/start-dockerd.sh) | Starts `containerd` and `dockerd`, shared by every workload |
 | [`ci/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/Dockerfile.ubuntu) | CI image: base plus the GitHub Actions runner |
 | [`ci/entrypoint.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/entrypoint.sh) | CI PID-1 entrypoint, runs `run.sh --jitconfig "$RUNNER_JITCONFIG"` |
+| [`ci/setup-info.sh`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/ci/setup-info.sh) | Generates the groups shown in the "Set up job" step |
 | [`mcp/Dockerfile.ubuntu`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/mcp/Dockerfile.ubuntu) | MCP image: base plus `sshd` and the Go entrypoint |
 | [`mcp/entrypoint/`](https://github.com/riseproject-dev/riscv-runner/tree/main/runner/images/mcp/entrypoint) | MCP entrypoint (Go module): Docker, `sshd`, jumpbox tunnel, lease pulses |
 | [`docker-bake.hcl`](https://github.com/riseproject-dev/riscv-runner/blob/main/runner/images/docker-bake.hcl) | Build targets and pinned versions/checksums for all bundled tools and runtimes |

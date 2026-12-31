@@ -21,6 +21,7 @@ ARG RUNNER_VERSION
 ENV RUNNER_VERSION=${RUNNER_VERSION}
 
 COPY entrypoint.sh /usr/local/bin/riscv-runner-entrypoint.sh
+COPY setup-info.sh /usr/local/bin/riscv-runner-setup-info.sh
 
 # Setup GitHub runner
 COPY --link --from=github-action-runner --chown=1001:1001 --chmod=0777 /home/runner/actions-runner/cached/${RUNNER_VERSION} /home/runner/actions-runner/cached/${RUNNER_VERSION}
@@ -33,5 +34,9 @@ RUN bash -eux -o pipefail <<'EOF'
     sudo apt-get clean
     sudo rm -rf /var/lib/apt/lists/*
 EOF
+
+# Last, so that a new version does not invalidate the layers above.
+ARG IMAGE_VERSION
+ENV RUNNER_IMAGE_VERSION=${IMAGE_VERSION}
 
 ENTRYPOINT ["/usr/local/bin/docker-init", "--", "/usr/local/bin/riscv-runner-entrypoint.sh"]

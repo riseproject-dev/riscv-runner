@@ -15,7 +15,8 @@ runner/images/
 ├── Dockerfile.pause               Multi-architecture Kubernetes pause image
 ├── ci/
 │   ├── Dockerfile.ubuntu          FROM base + GitHub Actions runner
-│   └── entrypoint.sh              PID-1 entrypoint: start-dockerd.sh, then run.sh --jitconfig "$RUNNER_JITCONFIG"
+│   ├── entrypoint.sh              PID-1 entrypoint: start-dockerd.sh, then run.sh --jitconfig "$RUNNER_JITCONFIG"
+│   └── setup-info.sh              Prints the .setup_info JSON the runner shows as groups in "Set up job"
 └── mcp/
     ├── Dockerfile.ubuntu          FROM base + sshd + the entrypoint binary
     └── entrypoint/                Go module: Docker, loopback sshd, reverse tunnel to the jumpbox, lease pulses

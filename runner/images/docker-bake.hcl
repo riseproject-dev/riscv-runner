@@ -138,7 +138,7 @@ target "ci-ubuntu" {
   contexts   = { base = "target:ubuntu-base-${replace(os, ".", "-")}" }
   dockerfile = "Dockerfile.ubuntu"
   platforms  = ["linux/riscv64"]
-  args       = merge(COMMON_ARGS, OS_ARGS[os], { OS_VERSION = os })
+  args       = merge(COMMON_ARGS, OS_ARGS[os], { OS_VERSION = os, IMAGE_VERSION = TAG })
   tags       = ["${REGISTRY}/ci/ubuntu-${os}:${TAG}"]
 }
 
