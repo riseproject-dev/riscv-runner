@@ -39,7 +39,6 @@ type Server struct {
 	mu      sync.Mutex
 	tunnels map[string]*ssh.ServerConn
 	live    map[*ssh.ServerConn]liveConn
-	wsConns map[string]wsCount
 }
 
 type liveConn struct {
@@ -56,7 +55,6 @@ func NewServer(hostKeys []ssh.Signer, lookup KeyLookup) *Server {
 		limiter:          newIPLimiter(rate.Limit(2), 30),
 		tunnels:          map[string]*ssh.ServerConn{},
 		live:             map[*ssh.ServerConn]liveConn{},
-		wsConns:          map[string]wsCount{},
 	}
 	s.sshConfig = &ssh.ServerConfig{
 		MaxAuthTries:              3,
@@ -130,31 +128,14 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			nc.Close()
 			continue
 		}
-		go s.handleConn(nc, nil)
+		go s.handleConn(nc)
 	}
 }
 
-// handleConn serves one SSH connection. A non-nil pin names the only key
-// the connection may use.
-func (s *Server) handleConn(nc net.Conn, pin *keyPin) {
+func (s *Server) handleConn(nc net.Conn) {
 	// x/crypto/ssh has no handshake timeout of its own.
 	nc.SetDeadline(time.Now().Add(s.HandshakeTimeout))
-	cfg := s.sshConfig
-	if pin != nil {
-		pinned := *cfg
-		pinned.PublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if ssh.FingerprintSHA256(key) != pin.fp {
-				return nil, errKeyNotAllowed
-			}
-			return s.checkKey(meta, key)
-		}
-		pinned.VerifiedPublicKeyCallback = func(meta ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.Permissions, algo string) (*ssh.Permissions, error) {
-			pin.proven()
-			return s.keyVerified(meta, key, perms, algo)
-		}
-		cfg = &pinned
-	}
-	sconn, chans, reqs, err := ssh.NewServerConn(nc, cfg)
+	sconn, chans, reqs, err := ssh.NewServerConn(nc, s.sshConfig)
 	if err != nil {
 		s.Log.Debug("Handshake failed", "remote", nc.RemoteAddr().String(), "err", err)
 		nc.Close()

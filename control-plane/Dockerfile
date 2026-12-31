@@ -17,6 +17,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mcp ./cmd/mcp
 FROM build AS jumpbox-build
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/jumpbox ./cmd/jumpbox
 
+FROM build AS wsbridge-build
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/wsbridge ./cmd/wsbridge
+
 FROM gcr.io/distroless/base-debian13 AS base
 WORKDIR /app
 
@@ -35,3 +38,7 @@ ENTRYPOINT ["/app/mcp"]
 FROM base AS jumpbox
 COPY --from=jumpbox-build /out/jumpbox /app/jumpbox
 ENTRYPOINT ["/app/jumpbox"]
+
+FROM base AS wsbridge
+COPY --from=wsbridge-build /out/wsbridge /app/wsbridge
+ENTRYPOINT ["/app/wsbridge"]

@@ -103,7 +103,38 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 
+  - path: /etc/containers/systemd/wsbridge.container
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=RISC-V MCP Runners WebSocket bridge to the SSH jumpbox
+      Documentation=https://github.com/riseproject-dev/riscv-runner/
+      Wants=network-online.target
+      After=network-online.target
+
+      [Container]
+      ContainerName=wsbridge
+      Image=ghcr.io/riseproject-dev/riscv-runner/wsbridge:prod
+      AutoUpdate=registry
+      # Host networking reaches the jumpbox on localhost and keeps the client
+      # source IP for the per-address cap.
+      Network=host
+      Volume=wsbridge-certs:/var/cache/wsbridge
+      ReadOnly=true
+      NoNewPrivileges=true
+      DropCapability=all
+      # Port 443.
+      AddCapability=CAP_NET_BIND_SERVICE
+
+      [Service]
+      Restart=always
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+
 runcmd:
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, podman-auto-update.timer]
   - [systemctl, start, jumpbox.service]
+  - [systemctl, start, wsbridge.service]

@@ -12,15 +12,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/time/rate"
 )
 
 func main() {
@@ -47,19 +44,11 @@ func main() {
 		}
 	}
 
-	wsListener, err := net.Listen("tcp", wsListenAddr)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "listen websocket: %v\n", err)
-		os.Exit(2)
-	}
-
-	mux := http.NewServeMux()
-	errs := make(chan error, len(cfg.Stages)+1)
+	errs := make(chan error, len(cfg.Stages))
 	for i, st := range cfg.Stages {
 		srv := NewServer(cfg.HostKeys, NewMCPClient(st.MCPURL, st.Name, cfg.HostKeys))
 		srv.Log = slog.With("stage", st.Name)
 		srv.Log.Info("Starting jumpbox", "addr", listeners[i].Addr().String(), "mcp_url", st.MCPURL, "host_keys", fps)
-		mux.HandleFunc("GET /ssh/"+st.Name, srv.HandleWS)
 		go func() {
 			if err := srv.Serve(ctx, listeners[i]); err != nil {
 				errs <- fmt.Errorf("%s: %w", st.Name, err)
@@ -68,31 +57,6 @@ func main() {
 			errs <- nil
 		}()
 	}
-
-	slog.Info("Starting WebSocket listener", "addr", wsListener.Addr().String())
-	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10}
-	// One request per connection, so the accept limit covers every request.
-	hs.SetKeepAlivesEnabled(false)
-	limiter := newIPLimiter(rate.Limit(2), 30)
-	go func() {
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				hs.Close()
-				return
-			case <-t.C:
-				limiter.prune(10 * time.Minute)
-			}
-		}
-	}()
-	go func() {
-		ln := newLimitedListener(wsListener, limiter, maxWSListenerConns)
-		if err := hs.Serve(ln); err != nil && ctx.Err() == nil {
-			errs <- fmt.Errorf("websocket: %w", err)
-		}
-	}()
 
 	// One stage failing takes the process down so systemd restarts it whole.
 	for range cfg.Stages {

@@ -746,8 +746,7 @@ func TestBuildConnection_WebSocket(t *testing.T) {
 	}
 	cfg := Config{JBHost: "jb.example", JBPort: 2222}
 	c := buildConnection(cfg, "riscv-runner-mcp-abcdefghi", kp, "ssh-rsa BBBB")
-	want := ` -p 2222 -o 'ProxyCommand=websocat --binary -H="Authorization: Bearer ` + kp.Fingerprint +
-		`" - wss://jb.example/ssh/staging' -W %h:%p jump@jb.example` + "\n"
+	want := " -p 2222 -o 'ProxyCommand=websocat --binary - wss://jb.example/ssh/staging' -W %h:%p jump@jb.example\n"
 	if !strings.HasSuffix(c.SSHConfigWebSocket, want) {
 		t.Errorf("ssh_config_websocket %q", c.SSHConfigWebSocket)
 	}

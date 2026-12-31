@@ -113,8 +113,7 @@ func buildConnection(cfg Config, podName string, agent keyPair, hostKey string) 
 
 	// The jump hop keeps its host name and port, so the same known_hosts
 	// line pins the jumpbox whichever way its bytes travel.
-	sshConfigWS := sshConfig(fmt.Sprintf(` -o 'ProxyCommand=websocat --binary -H="Authorization: Bearer %s" - %s'`,
-		agent.Fingerprint, cfg.JBWSURL()))
+	sshConfigWS := sshConfig(fmt.Sprintf(" -o 'ProxyCommand=websocat --binary - %s'", cfg.JBWSURL()))
 	instruction += ". If the jumpbox port is unreachable (network that only lets HTTPS out), " +
 		"install websocat and use ssh_config_websocket in place of ssh_config"
 

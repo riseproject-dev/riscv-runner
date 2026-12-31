@@ -30,10 +30,6 @@ type Config struct {
 	LogLevel string
 }
 
-// wsListenAddr serves every stage over plain HTTP at /ssh/<stage>; TLS
-// terminates in front.
-var wsListenAddr = net.JoinHostPort("0.0.0.0", strconv.Itoa(internal.MCPJumpboxWSPort))
-
 var stageDefaults = []struct{ name, listen string }{
 	{"prod", net.JoinHostPort("0.0.0.0", strconv.Itoa(internal.MCPJumpboxProdPort))},
 	{"staging", net.JoinHostPort("0.0.0.0", strconv.Itoa(internal.MCPJumpboxStagingPort))},
