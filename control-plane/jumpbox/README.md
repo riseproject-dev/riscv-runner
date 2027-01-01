@@ -21,7 +21,7 @@ The secrets live in Scaleway Secret Manager (project `03a2e06e-e7c1-45a6-9f05-77
 
 Every time the service starts, `jumpbox-fetch-secrets` downloads every enabled version of each into `/run/jumpbox`, concatenated oldest first. That directory is tmpfs, readable only by root, removed when the service stops, and mounted read-only into the container. Plaintext secrets never hit disk.
 
-The VM authenticates to Secret Manager with an API key stored in the server's `scw-secret-key` user-data entry, not in `cloud-init.yaml`. Scaleway serves user-data only to requests from a privileged source port, so only root on the VM can read it. The key belongs to a dedicated IAM application whose only policy is `SecretManagerSecretAccess` on the project. That policy covers every secret in the project, not just the jumpbox ones, so keep secrets the jumpbox must not read in another project.
+The VM authenticates to Secret Manager with an API key stored in the server's `scw-secret-key` user-data entry, not in `cloud-init.yaml`. Scaleway serves user-data only to requests from a privileged source port, so only root on the VM can read it. The key belongs to a dedicated IAM application whose only policy grants `SecretManagerSecretAccess` and `SecretManagerReadOnly` on the project. The second is needed to list a secret's enabled versions, without which Scaleway answers 404. That policy covers every secret in the project, not just the jumpbox ones, so keep secrets the jumpbox must not read in another project.
 
 ## First deployment
 
@@ -47,7 +47,8 @@ The VM authenticates to Secret Manager with an API key stored in the server's `s
    ```sh
    app=$(scw iam application create name=rise-riscv-runner-jumpbox -o json | jq -r .id)
    scw iam policy create name=rise-riscv-runner-jumpbox application-id="$app" \
-       rules.0.permission-set-names.0=SecretManagerSecretAccess rules.0.project-ids.0="$P"
+       rules.0.permission-set-names.0=SecretManagerSecretAccess \
+       rules.0.permission-set-names.1=SecretManagerReadOnly rules.0.project-ids.0="$P"
    ```
 
 5. Create a security group that drops every inbound packet except SSH (22, operators), the two jumpbox ports, HTTPS (443, the WebSocket bridge) and ICMP, over IPv4 and IPv6. Stateful, so replies to the VM's own outbound traffic (Secret Manager, GHCR, the `mcp` services) still get in:
