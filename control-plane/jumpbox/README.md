@@ -96,7 +96,7 @@ If the image on GHCR is private, log in on the VM with `podman login --authfile 
 
 ## Upgrade and operate
 
-The service runs `jumpbox:prod`. The unit sets `AutoUpdate=registry`, and cloud-init enables `podman-auto-update.timer`: once a day it pulls the tag that the deploy workflow moves after prod approval, and restarts the service if the image changed. To roll out right away, run `podman auto-update` on the VM.
+The service runs `jumpbox:prod`. The unit sets `AutoUpdate=registry`, and cloud-init enables `podman-auto-update.timer` (set to every minute): it pulls the tag that the deploy workflow moves after prod approval, and restarts the service if the image changed. To roll out right away, run `podman auto-update` on the VM.
 
 - Logs: `journalctl -u jumpbox`. Every line carries `stage=prod` or `stage=staging`.
 - A restart drops every tunnel and session on both stages; pods reconnect within seconds and agents retry.

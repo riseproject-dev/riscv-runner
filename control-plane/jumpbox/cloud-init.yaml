@@ -67,6 +67,15 @@ write_files:
       }
       fetch "$HOST_KEYS_SECRET_ID" host-keys
 
+  # The stock timer fires daily with up to 15 minutes of jitter.
+  - path: /etc/systemd/system/podman-auto-update.timer.d/override.conf
+    permissions: "0644"
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar=minutely
+      RandomizedDelaySec=0
+
   - path: /etc/containers/systemd/jumpbox.container
     permissions: "0644"
     content: |
