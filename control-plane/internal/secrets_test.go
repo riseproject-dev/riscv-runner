@@ -220,4 +220,10 @@ func TestLoadConfig_FromSecretManager(t *testing.T) {
 			t.Errorf("scheduler read a ghfe secret: %s", req)
 		}
 	}
+
+	f.requests = nil
+	dash, err := LoadDashboardConfig(getenv)
+	if err != nil || dash.PostgresURL != "postgres://x" || dash.K8sKubeYAML != "kube: yaml" || len(f.requests) != 2 {
+		t.Errorf("dashboard: %+v, %v, requests %v", dash, err, f.requests)
+	}
 }

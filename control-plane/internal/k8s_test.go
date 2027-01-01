@@ -621,3 +621,24 @@ func TestListPods_Workload(t *testing.T) {
 		t.Errorf("workloads %v", got)
 	}
 }
+
+func TestConvertNode(t *testing.T) {
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	n := convertNode(&corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{
+			"kubernetes.io/arch": "riscv64", LabelBoard: BoardSpacemitK1, LabelProvider: ProviderISCAS}},
+		Spec: corev1.NodeSpec{Unschedulable: true},
+		Status: corev1.NodeStatus{
+			NodeInfo:    corev1.NodeSystemInfo{KernelVersion: "6.6"},
+			Allocatable: corev1.ResourceList{"riseproject.com/runner": resource.MustParse("1")},
+			Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(since)}},
+		},
+	})
+	if !n.IsRunner() || n.Board != BoardSpacemitK1 || n.Provider != ProviderISCAS || n.Kernel != "6.6" ||
+		!n.Cordoned || !n.Ready || n.Slots != 1 || !n.ReadySince.Equal(since) {
+		t.Errorf("node = %+v", n)
+	}
+	if n := convertNode(&corev1.Node{}); n.IsRunner() || n.Ready || n.Slots != 0 || n.ReadySince != nil {
+		t.Errorf("empty node = %+v", n)
+	}
+}

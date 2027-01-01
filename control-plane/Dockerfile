@@ -14,6 +14,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/scheduler ./cmd/sc
 FROM build AS mcp-build
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mcp ./cmd/mcp
 
+FROM build AS dashboard-build
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dashboard ./cmd/dashboard
+
 FROM build AS jumpbox-build
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/jumpbox ./cmd/jumpbox
 
@@ -34,6 +37,10 @@ ENTRYPOINT ["/app/scheduler"]
 FROM base AS mcp
 COPY --from=mcp-build /out/mcp /app/mcp
 ENTRYPOINT ["/app/mcp"]
+
+FROM base AS dashboard
+COPY --from=dashboard-build /out/dashboard /app/dashboard
+ENTRYPOINT ["/app/dashboard"]
 
 FROM base AS jumpbox
 COPY --from=jumpbox-build /out/jumpbox /app/jumpbox

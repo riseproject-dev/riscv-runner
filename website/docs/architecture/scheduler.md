@@ -6,7 +6,7 @@ nav_order: 2
 
 # Scheduler
 
-The scheduler is a background Go service that runs a reconciliation loop. It matches pending job demand to available RISC-V node capacity, provisions runner pods, syncs worker state with Kubernetes and GitHub, and cleans up terminated pods. It also serves read-only HTML dashboards for jobs and workers.
+The scheduler is a background Go service that runs a reconciliation loop. It matches pending job demand to available RISC-V node capacity, provisions runner pods, syncs worker state with Kubernetes and GitHub, and cleans up terminated pods. The pages that show its state are served by the [dashboard](dashboard).
 
 **Source:** [`control-plane/cmd/scheduler/`](https://github.com/riseproject-dev/riscv-runner/tree/main/control-plane/cmd/scheduler)
 
@@ -92,7 +92,7 @@ Runner pods are created via the Kubernetes API with:
 - **Ephemeral storage:** request 40 Gi, limit 90 Gi (on `scaleway-em-*` pools only).
 - **Active deadline:** `525,600` seconds (~6 days). Patched to `1` to kill stuck pods (see Health checks).
 - **Security context:** `privileged: true`, host network. Required by the in-pod Docker daemon to program iptables and bridge devices.
-- **Environment:** `RUNNER_JITCONFIG` (base64 JIT token from GitHub), `RUNNER_WAIT_FOR_DOCKER_IN_SECONDS=60`.
+- **Environment:** `RUNNER_JITCONFIG` (base64 JIT token from GitHub), `RUNNER_WAIT_FOR_DOCKER_IN_SECONDS=60`, and `RUNNER_BOARD` and `RUNNER_TIMINGS` for the ["Set up job" step](images#set-up-job).
 - **Single container.** No init containers, no volumes. The image entrypoint launches the GitHub Actions runner directly. See [Container Images](images).
 
 ## `syncWorkersState` phases
@@ -168,26 +168,19 @@ AddWorker            pod transitions               pod terminates
 
 ## HTTP endpoints
 
-The scheduler exposes read-only HTML dashboards on the same port (`8080`). Each page has a `.json` variant returning paginated JSON with a GitHub-style `Link` header (`page`, `per_page` defaults to 100; date filters: `start`, `end` accept `YYYY-MM-DD` or `-Xd`).
+The scheduler listens on port `8080`:
 
 | Route | Method | Purpose |
 |-------|--------|---------|
 | `/health` | GET | Health check |
-| `/usage`, `/usage.json` | GET | Live pool/job/worker view, grouped by `(entity_id, labels)` |
-| `/history`, `/history.json`, `/jobs`, `/jobs.json` | GET | Job history sorted by status then `created_at` |
-| `/workers`, `/workers.json` | GET | Worker history with `failure_info` |
-
-`/history` and `/jobs` serve the same content; `/jobs` exists as a shorter alias.
 
 ## Related files
 
-- [`control-plane/cmd/scheduler/main.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/main.go): server, loop, `WithWorkerLock` wrapper.
-- [`control-plane/cmd/scheduler/handlers.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/handlers.go): HTTP routes.
+- [`control-plane/cmd/scheduler/main.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/main.go): server, health check, loop, `WithWorkerLock` wrapper.
 - [`control-plane/cmd/scheduler/sync_jobs.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/sync_jobs.go): GH reconcile, stuck-queued detection.
 - [`control-plane/cmd/scheduler/sync_workers.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/sync_workers.go): 5-phase pipeline and `classifyWorker`.
 - [`control-plane/cmd/scheduler/demand_match.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/demand_match.go): demand matching and provisioning.
 - [`control-plane/cmd/scheduler/gh_auth.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/gh_auth.go): `ghAuthenticate` wrapper and `auth_attempt.*` logging.
-- [`control-plane/cmd/scheduler/templates.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/cmd/scheduler/templates.go): HTML rendering for dashboards.
 - [`control-plane/internal/k8s.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/k8s.go): shared runner pod shape, capacity checks, `CollectPodFailureInfo`.
 - [`control-plane/internal/github.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/github.go): GitHub App auth, JIT config, runner group / runner CRUD.
 - [`control-plane/internal/ci.go`](https://github.com/riseproject-dev/riscv-runner/blob/main/control-plane/internal/ci.go): CI configuration, `EntityConfigs`, jobs / workers / events DB operations, `WithWorkerLock`, CI pod provisioning.

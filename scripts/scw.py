@@ -1393,6 +1393,33 @@ write_files:
         - apiGroup: rbac.authorization.k8s.io
           kind: User
           name: gh-app
+      # gh-dashboard
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRole
+        metadata:
+          name: gh-dashboard-reader
+        rules:
+        - apiGroups:
+          - ""
+          resources:
+          - nodes
+          - pods
+          - events
+          verbs:
+          - get
+          - list
+      - apiVersion: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        metadata:
+          name: gh-dashboard-reader-binding
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: ClusterRole
+          name: gh-dashboard-reader
+        subjects:
+        - apiGroup: rbac.authorization.k8s.io
+          kind: User
+          name: gh-dashboard
       # gh-deploy
       - apiVersion: rbac.authorization.k8s.io/v1
         kind: ClusterRoleBinding
@@ -1483,6 +1510,7 @@ runcmd:
     kubeadm kubeconfig user --client-name=puneetha  > /etc/kubernetes/kubeconfig-puneetha.conf
     kubeadm kubeconfig user --client-name=gh-deploy > /etc/kubernetes/kubeconfig-gh-deploy.conf
     kubeadm kubeconfig user --client-name=gh-app    > /etc/kubernetes/kubeconfig-gh-app.conf
+    kubeadm kubeconfig user --client-name=gh-dashboard > /etc/kubernetes/kubeconfig-gh-dashboard.conf
 
     # Apply cluster roles
     kubectl apply -f /etc/kubernetes/clusterroles.yml
@@ -1558,12 +1586,16 @@ def cmd_control_plane_create(args):
         ("2aad52ac-1e47-43c5-b18d-72bf700e37d5", "a8b0d918-39fa-4c1a-827c-2849ac4d43e1") if staging
         else ("04c93d80-9ae9-4269-a089-f471dc88e5a5", "a37829b7-3482-4615-86a2-745c8d740aab")
     )
+    dashboard_secret = f"rise-riscv-runner-kubeconfig{'-staging' if staging else ''}-gh-dashboard"
     print("Run the following commands to store the kubeconfigs, then deploy the control plane:")
     print("umask 077 && T=$(mktemp -d -p /dev/shm)")
     print(f"ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-app.conf > $T/gh-app")
     print(f"scw secret version create {app_secret} data=@$T/gh-app disable-previous=true region=fr-par")
     print(f"ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-deploy.conf > $T/gh-deploy")
     print(f"scw secret version create {deploy_secret} data=@$T/gh-deploy disable-previous=true region=fr-par")
+    print(f"ssh root@{public_ip} cat /etc/kubernetes/kubeconfig-gh-dashboard.conf > $T/gh-dashboard")
+    print(f"DASHBOARD_SECRET=$(scw secret secret list name={dashboard_secret} region=fr-par -o json | jq -er '.[0].id')")
+    print("scw secret version create $DASHBOARD_SECRET data=@$T/gh-dashboard disable-previous=true region=fr-par")
     print("rm -rf $T")
 
     print(f"\n{'='*60}")

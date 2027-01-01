@@ -75,6 +75,12 @@ jobs:
             -t ghcr.io/${{ github.repository }}/mcp:${{ inputs.environment }} \
             ghcr.io/${{ github.repository }}/mcp:sha-${{ github.sha }}
 
+      - name: Tag dashboard image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/dashboard:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/dashboard:sha-${{ github.sha }}
+
       - name: Tag jumpbox image for ${{ inputs.environment }}
         run: >-
           docker buildx imagetools create \

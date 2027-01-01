@@ -25,12 +25,14 @@ custom:
     prod: "false"
     loglevel: "INFO"
     kubeconfig-secret-id: "2aad52ac-1e47-43c5-b18d-72bf700e37d5" # rise-riscv-runner-kubeconfig-staging-gh-app
+    dashboard-kubeconfig-secret-id: "79ddfd5f-7ca0-433b-82a1-17e29dca069c" # rise-riscv-runner-kubeconfig-staging-gh-dashboard
   prod:
     namespace: rise-riscv-runner-app
     container-tag: "prod"
     prod: "true"
     loglevel: "INFO"
     kubeconfig-secret-id: "04c93d80-9ae9-4269-a089-f471dc88e5a5" # rise-riscv-runner-kubeconfig-gh-app
+    dashboard-kubeconfig-secret-id: "e78500e0-1af2-4a43-bb25-67c9fc2a00b0" # rise-riscv-runner-kubeconfig-gh-dashboard
   # Secret Manager IDs (not secret themselves) of the secrets both stages
   # share. Each container reads the ones listed in its env at startup.
   secret-ids:
@@ -122,6 +124,26 @@ custom:
         MCP_GITHUB_CLIENT_ID: ${env:MCP_GITHUB_CLIENT_ID}
         MCP_GITHUB_CLIENT_SECRET_SECRET_ID: ${self:custom.secret-ids.mcp-github-client-secret}
         MCP_GITHUB_PRIVATE_KEY_SECRET_ID: ${self:custom.secret-ids.mcp-github-private-key}
+      healthCheck:
+        type: http
+        httpPath: /health
+        interval: 10s
+        failureThreshold: 3
+      # VPC for PostgreSQL access
+      privateNetworkId: "58fa41d0-f6a4-4b6f-8f65-b788563842c1"
+    dashboard:
+      registryImage: ghcr.io/riseproject-dev/riscv-runner/dashboard:${self:provider.stage}
+      port: 8080
+      cpuLimit: 250
+      memoryLimit: 256
+      maxScale: 1
+      secret:
+        SECRET_MANAGER_API_KEY: ${env:SCW_SECRET_KEY}
+      env:
+        PROD: ${self:custom.${self:provider.stage}.prod}
+        LOGLEVEL: ${self:custom.${self:provider.stage}.loglevel}
+        K8S_KUBECONFIG_SECRET_ID: ${self:custom.${self:provider.stage}.dashboard-kubeconfig-secret-id}
+        POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.postgres-url}
       healthCheck:
         type: http
         httpPath: /health

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -523,6 +524,24 @@ type CIRunnerSpec struct {
 	RunnerSpec
 	JITConfig string
 	Entity    Entity
+	Timings   []RunnerTiming
+}
+
+// RunnerTiming is one row of the Timings table the runner prints in the
+// "Set up job" step.
+type RunnerTiming struct {
+	Step string
+	At   time.Time
+}
+
+// encodeRunnerTimings is the RUNNER_TIMINGS wire format read by the CI image's
+// entrypoint: comma-separated step=unix_milliseconds.
+func encodeRunnerTimings(timings []RunnerTiming) string {
+	parts := make([]string, 0, len(timings))
+	for _, t := range timings {
+		parts = append(parts, t.Step+"="+strconv.FormatInt(t.At.UnixMilli(), 10))
+	}
+	return strings.Join(parts, ",")
 }
 
 // pgCIDB wires the CIDB interface to a pool. A separate connection (listenConn)
@@ -1167,6 +1186,11 @@ func (k *K8sClient) ProvisionCIRunner(ctx context.Context, spec CIRunnerSpec) er
 	if !spec.Selector.Valid() {
 		return ErrEmptySelector
 	}
+	board := spec.Selector.Board
+	if spec.Selector.Provider != "" {
+		board = spec.Selector.Provider + "/" + board
+	}
+	timings := append(slices.Clone(spec.Timings), RunnerTiming{Step: "pod-created", At: time.Now()})
 	pod := newRunnerPod(spec.RunnerSpec, runnerPodOptions{
 		Workload: WorkloadCI,
 		Labels: map[string]string{
@@ -1176,6 +1200,8 @@ func (k *K8sClient) ProvisionCIRunner(ctx context.Context, spec CIRunnerSpec) er
 		Env: []corev1.EnvVar{
 			{Name: "RUNNER_WAIT_FOR_DOCKER_IN_SECONDS", Value: "60"},
 			{Name: "RUNNER_JITCONFIG", Value: spec.JITConfig},
+			{Name: "RUNNER_BOARD", Value: board},
+			{Name: "RUNNER_TIMINGS", Value: encodeRunnerTimings(timings)},
 		},
 		// 24h queue limit + 5d execution limit + 2h buffer = 525600s.
 		ActiveDeadlineSeconds: 525600,

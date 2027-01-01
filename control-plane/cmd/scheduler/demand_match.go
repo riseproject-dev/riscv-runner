@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/riseproject-dev/riscv-runner/control-plane/internal"
 )
@@ -237,6 +238,13 @@ func (a *App) reserveRunnerName(ctx context.Context, j internal.Job, labels []st
 // group (RUNNER_GROUP_NAME); user runners use the repo-default group (id=1).
 func (a *App) provisionRunner(ctx context.Context, j internal.Job, runnerName string, labels []string) error {
 	e := j.Entity()
+	var timings []internal.RunnerTiming
+	if j.JobCreatedAt != nil {
+		timings = append(timings, internal.RunnerTiming{Step: "job-created", At: *j.JobCreatedAt})
+	}
+	timings = append(timings,
+		internal.RunnerTiming{Step: "job-received", At: j.CreatedAt},
+		internal.RunnerTiming{Step: "runner-requested", At: time.Now()})
 	token, err := a.ghAuthenticate(ctx, j.InstallationID, e, authCtx{
 		RepoFullName: j.RepoFullName,
 	})
@@ -267,6 +275,7 @@ func (a *App) provisionRunner(ctx context.Context, j internal.Job, runnerName st
 		panic("unhandled EntityType: " + string(e.Type))
 	}
 	slog.Debug("Created JIT runner config", "entity", e, "runner_name", runnerName)
+	timings = append(timings, internal.RunnerTiming{Step: "runner-registered", At: time.Now()})
 	return a.K8s.ProvisionCIRunner(ctx, internal.CIRunnerSpec{
 		RunnerSpec: internal.RunnerSpec{
 			Name:       runnerName,
@@ -276,6 +285,7 @@ func (a *App) provisionRunner(ctx context.Context, j internal.Job, runnerName st
 		},
 		JITConfig: jitConfig,
 		Entity:    e,
+		Timings:   timings,
 	})
 }
 

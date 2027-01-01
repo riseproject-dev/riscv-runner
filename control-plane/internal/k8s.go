@@ -299,7 +299,25 @@ func (k *K8sClient) ListNodes(ctx context.Context) ([]Node, error) {
 }
 
 func convertNode(n *corev1.Node) Node {
-	out := Node{Name: n.Name}
+	out := Node{
+		Name:     n.Name,
+		Arch:     n.Labels[corev1.LabelArchStable],
+		Board:    n.Labels[LabelBoard],
+		Provider: n.Labels[LabelProvider],
+		Kernel:   n.Status.NodeInfo.KernelVersion,
+		Cordoned: n.Spec.Unschedulable,
+	}
+	if q, ok := n.Status.Allocatable["riseproject.com/runner"]; ok {
+		out.Slots = int(q.Value())
+	}
+	for _, c := range n.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			out.Ready = c.Status == corev1.ConditionTrue
+			if t := c.LastTransitionTime.Time; !t.IsZero() {
+				out.ReadySince = &t
+			}
+		}
+	}
 	if len(n.Spec.Taints) > 0 {
 		out.Taints = make([]NodeTaint, 0, len(n.Spec.Taints))
 		for _, t := range n.Spec.Taints {

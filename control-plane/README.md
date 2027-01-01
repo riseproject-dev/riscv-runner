@@ -1,13 +1,14 @@
 # control-plane
 
-GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocation service (`mcp`), and the SSH jumpbox (`jumpbox`). The first three are deployed together as Scaleway Container Functions; the jumpbox runs on a Scaleway Instance, because Serverless Containers carry HTTP only.
+GitHub App webhook handler (`ghfe`), demand-matching scheduler, the MCP allocation service (`mcp`), the public dashboard (`dashboard`), and the SSH jumpbox (`jumpbox`). The first four are deployed together as Scaleway Container Functions; the jumpbox runs on a Scaleway Instance, because Serverless Containers carry HTTP only.
 
 - `cmd/ghfe`: receives `workflow_job` webhooks, writes job state to PostgreSQL, serves `/setup/*` and `/trace/*`. No GitHub API or Kubernetes calls.
-- `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods. Serves `/usage`, `/history`, `/jobs`, `/workers`, `/stats/weekly-usage`.
+- `cmd/scheduler`: reads job state, provisions runner pods on Kubernetes, reconciles with GitHub, cleans up completed pods.
 - `cmd/mcp`: remote MCP server (`/mcp`) that allocates RISC-V pods to AI agents, its OAuth authorization server (`/oauth/*`, sign-in with GitHub), plus the jumpbox key lookup (`/jb/v1/lookup`) and the pod readiness API (`/runner/v1/ready`, `/runner/v1/pulse`). Runs the reaper that ends expired machines and deletes MCP pods.
+- `cmd/dashboard`: read-only pages about both workloads, without authentication: `/usage`, `/runners`, `/jobs`, `/history`, `/workers`, `/stats/weekly-usage`. Its kubeconfig is read-only.
 - `cmd/jumpbox`: internet-facing SSH server. Pods register a reverse tunnel (`tcpip-forward` for their own name, port 22), agents open `direct-tcpip` to their own pod, and the jumpbox splices the two. Every key decision comes from `/jb/v1/lookup` on `mcp`, which only answers requests signed with a jumpbox host key; there is no DB and no state beyond live connections. Imports nothing from `internal/` except logging.
 
-Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
+Code used by only one workload is named for it, in a file named for it: `CI` (`CIConfig`, `CIDB`, `ProvisionCIRunner` in `ci.go`) or `MCP` (`MCPDB`, `ProvisionMCPRunner` in `mcp.go`). The same goes for `Dashboard` (`DashboardDB` in `dashboard.go`). Unprefixed code and files in `internal/` are shared, and every interface lives in `contract.go`. Pods carry `riseproject.dev/workload=ci` or `=mcp`, and `Pod.Workload` exposes it.
 
 For architecture, sequence diagrams, the database schema, the demand-matching algorithm, the installation event log, and ops runbooks, see the [website](https://riscv-runners.riseproject.dev/). This README covers only what a contributor working in `control-plane/` needs to know.
 
@@ -19,12 +20,13 @@ Go module: `github.com/riseproject-dev/riscv-runner/control-plane`.
 control-plane/
 ├── cmd/
 │   ├── ghfe/                webhook handler, /setup/*, /trace/*, health
-│   ├── scheduler/           reconciler (5 phases), demand match, /usage, /history, /jobs, /workers, /stats/weekly-usage
+│   ├── scheduler/           reconciler (5 phases), demand match
 │   ├── mcp/                 MCP allocation service: MCP tools, jumpbox and pod APIs, reaper
+│   ├── dashboard/           /usage, /runners, /jobs, /history, /workers, /stats/weekly-usage
 │   └── jumpbox/             SSH jumpbox: pod tunnels, agent forwarding, revocation sweep
 ├── internal/
 │   ├── constants.go         shared constants, boards, providers, shared Config, RandSuffix
-│   ├── contract.go          every interface (CIDB, MCPDB, GitHubClient, KubeClient) and shared pod types
+│   ├── contract.go          every interface (CIDB, MCPDB, DashboardDB, GitHubClient, KubeClient) and shared pod types
 │   ├── db.go                shared pgx pool and transaction plumbing
 │   ├── k8s.go               client-go pod operations, shared runner pod shape
 │   ├── selector.go          NodeSelector
@@ -32,9 +34,10 @@ control-plane/
 │   ├── github.go            GitHub App auth + REST client (CI only)
 │   ├── ci.go                CI types, constants and CIConfig; CIDB on prod/staging; ProvisionCIRunner
 │   ├── mcp.go               MCP types and constants; MCPDB on mcp-{prod,staging}; ProvisionMCPRunner
-│   └── testutil/            in-memory fakes: fakes.go (FakeKube), ci_fakes.go, mcp_fakes.go
+│   ├── dashboard.go         DashboardDB, read-only over both schemas
+│   └── testutil/            in-memory fakes: fakes.go (FakeKube), ci_fakes.go, mcp_fakes.go, dashboard_fakes.go
 ├── jumpbox/                 cloud-init that provisions the jumpbox VM
-├── Dockerfile               multi-stage build producing the ghfe, scheduler, mcp and jumpbox images
+├── Dockerfile               multi-stage build producing the ghfe, scheduler, mcp, dashboard and jumpbox images
 └── serverless.yml           Scaleway Serverless deployment manifest
 ```
 
@@ -69,9 +72,13 @@ docker buildx build \
   --target mcp \
   --tag mcp:local \
   -f Dockerfile .
+docker buildx build \
+  --target dashboard \
+  --tag dashboard:local \
+  -f Dockerfile .
 ```
 
-The `Dockerfile` produces four binaries on top of `gcr.io/distroless/base-debian13`. CGO is disabled. The Scaleway deploy targets `linux/amd64`.
+The `Dockerfile` produces five binaries on top of `gcr.io/distroless/base-debian13`. CGO is disabled. The Scaleway deploy targets `linux/amd64`.
 
 ## Configuration
 
@@ -88,7 +95,7 @@ and these secrets:
 | Secret | Read by | Purpose |
 |---|:-:|---|
 | `POSTGRES_URL` | all | `postgresql://...?sslmode=require` |
-| `K8S_KUBECONFIG` | scheduler, mcp | Kubeconfig as a string |
+| `K8S_KUBECONFIG` | scheduler, mcp, dashboard | Kubeconfig as a string |
 | `GHAPP_ORG_PRIVATE_KEY` | ghfe, scheduler | RSA private key for the org App (PEM) |
 | `GHAPP_PERSONAL_PRIVATE_KEY` | ghfe, scheduler | RSA private key for the personal App (PEM) |
 | `GHAPP_WEBHOOK_SECRET` | ghfe | Shared HMAC secret. Several values accepted |
@@ -102,6 +109,8 @@ A secret `X` comes from one of two places (`Env.Secret` in [`internal/constants.
 Deployed containers use Secret Manager only: `SECRET_MANAGER_API_KEY` is the one secret they are given, and a binary that cannot read a secret exits. Values read from Secret Manager are trimmed of surrounding whitespace.
 
 Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`internal/ci.go`](internal/ci.go).
+
+`dashboard` reads `PROD`, `LOGLEVEL`, `POSTGRES_URL` and `K8S_KUBECONFIG`, and nothing else.
 
 `mcp` reads `PROD`, `LOGLEVEL` and its secrets as above (its tables live in the `mcp-prod`/`mcp-staging` schema), plus:
 
@@ -169,7 +178,7 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 
 `TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. `TestWebsocatClient` in `cmd/wsbridge` sends data through the bridge with `websocat` and is skipped without it. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
 
-`TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise.
+`TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise. `TestDashboardDB_Postgres` does the same for the dashboard queries. It empties `staging.jobs` and `staging.workers`: use a throwaway database.
 
 ## Deploy
 
@@ -185,6 +194,7 @@ The workflow builds and tags the `jumpbox` image (`ghcr.io/riseproject-dev/riscv
 
 - [Architecture — Webhook Handler](https://riscv-runners.riseproject.dev/docs/architecture/ghfe)
 - [Architecture — Scheduler](https://riscv-runners.riseproject.dev/docs/architecture/scheduler)
+- [Architecture: Dashboard](https://riscv-runners.riseproject.dev/docs/architecture/dashboard)
 - [Architecture — Database Schema](https://riscv-runners.riseproject.dev/docs/architecture/database)
 - [Architecture — Installation Event Log](https://riscv-runners.riseproject.dev/docs/architecture/installation-events)
 - [Operations — Runbooks](https://riscv-runners.riseproject.dev/docs/operations/runbooks)

@@ -16,6 +16,8 @@ const (
 	reaperPeriod       = 30 * time.Second
 	unscheduledTimeout = 2 * time.Minute
 	missingPodGrace    = 60 * time.Second
+	// Any GitHub user can retry allocate in a loop, so refusals must not pile up.
+	refusalTTL = 30 * 24 * time.Hour
 )
 
 // reapAction is what the reaper does to one active machine.
@@ -192,6 +194,9 @@ func (a *App) reapOnce(ctx context.Context) error {
 	now := a.Now()
 	if err := a.DB.PruneOAuth(ctx, now, now.Add(-oauthClientIdleTTL)); err != nil {
 		slog.Warn("OAuth prune failed", "err", err)
+	}
+	if err := a.DB.PruneRefusals(ctx, now.Add(-refusalTTL)); err != nil {
+		slog.Warn("Refusal prune failed", "err", err)
 	}
 	return nil
 }

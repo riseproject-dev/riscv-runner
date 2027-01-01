@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -530,5 +531,38 @@ func TestProvisionCIRunner_PullPolicy(t *testing.T) {
 		if got := kube.CIRunnerSpecs[name].PullPolicy; got != pp {
 			t.Errorf("image %q pull policy=%q want %q", image, got, pp)
 		}
+	}
+}
+
+func TestProvisionRunner_PassesTimings(t *testing.T) {
+	app, db, _, kube := schedTestApp()
+	received := time.Date(2026, time.January, 1, 0, 0, 5, 0, time.UTC)
+	created := received.Add(-3 * time.Second)
+	db.Jobs = []internal.Job{{
+		JobID: 1, Status: "pending", Provider: "github", CreatedAt: received, JobCreatedAt: &created,
+		EntityID: 1, EntityName: "orga", EntityType: "Organization",
+		RepoFullName: "orga/r", InstallationID: 1, K8sSelector: scwSel, K8sImage: "img",
+	}}
+	db.SetPoolDemand(1, nil, 1, 0)
+	kube.SlotsByPool[scwKey] = 1
+	var got []internal.RunnerTiming
+	kube.OnProvisionCIRunner = func(spec internal.CIRunnerSpec) error {
+		got = spec.Timings
+		return nil
+	}
+
+	if err := app.demandMatch(context.Background()); err != nil {
+		t.Fatalf("demandMatch: %v", err)
+	}
+	var steps []string
+	for _, tm := range got {
+		steps = append(steps, tm.Step)
+	}
+	want := []string{"job-created", "job-received", "runner-requested", "runner-registered"}
+	if !slices.Equal(steps, want) {
+		t.Fatalf("steps=%v want %v", steps, want)
+	}
+	if !got[0].At.Equal(created) || !got[1].At.Equal(received) {
+		t.Errorf("job timings=%v", got[:2])
 	}
 }
