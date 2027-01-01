@@ -54,7 +54,7 @@ jobs:
     needs: [test]
     strategy:
       matrix:
-        target: [ghfe, scheduler, mcp, dashboard, jumpbox]
+        target: [ghfe, scheduler, mcp, dashboard, jumpbox, wsbridge]
       fail-fast: false
     runs-on: ubuntu-latest
     defaults:

@@ -87,6 +87,12 @@ jobs:
             -t ghcr.io/${{ github.repository }}/jumpbox:${{ inputs.environment }} \
             ghcr.io/${{ github.repository }}/jumpbox:sha-${{ github.sha }}
 
+      - name: Tag wsbridge image for ${{ inputs.environment }}
+        run: >-
+          docker buildx imagetools create \
+            -t ghcr.io/${{ github.repository }}/wsbridge:${{ inputs.environment }} \
+            ghcr.io/${{ github.repository }}/wsbridge:sha-${{ github.sha }}
+
       # SCW_SECRET_KEY is also the one secret the containers get: they read
       # the others from Secret Manager with it.
       - name: Deploy to Scaleway
@@ -96,6 +102,7 @@ jobs:
           SCW_SECRET_KEY: ${{ secrets.scw-secret-key }}
           MCP_JB_HOST_KEYS: ${{ vars.MCP_JB_HOST_KEYS }}
           MCP_JB_ADDR: ${{ vars.MCP_JB_ADDR }}
+          MCP_JB_PORT: ${{ vars.MCP_JB_PORT }}
           MCP_PUBLIC_URL: ${{ vars.MCP_PUBLIC_URL }}
           MCP_GITHUB_CLIENT_ID: ${{ vars.MCP_GITHUB_CLIENT_ID }}
 

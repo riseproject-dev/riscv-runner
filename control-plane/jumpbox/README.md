@@ -6,8 +6,8 @@ The address is the server's Scaleway-provided DNS name, `internal.MCPJumpboxHost
 
 | Stage | Address | `mcp` setting |
 |---|---|---|
-| prod | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` | `MCP_JB_ADDR` default in prod |
-| staging | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` | `MCP_JB_ADDR` default in staging |
+| prod | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` | `MCP_JB_ADDR` and `MCP_JB_PORT` defaults in prod |
+| staging | `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` | `MCP_JB_ADDR` and `MCP_JB_PORT` defaults in staging |
 
 Both stages share the host keys, so the same public lines go in `MCP_JB_HOST_KEYS` for prod and staging. Tunnels are kept per stage: a staging pod is never reachable through the prod port. The VM's own sshd stays on port 22 for operators.
 
@@ -50,13 +50,13 @@ The VM authenticates to Secret Manager with an API key stored in the server's `s
        rules.0.permission-set-names.0=SecretManagerSecretAccess rules.0.project-ids.0="$P"
    ```
 
-5. Create a security group that drops every inbound packet except SSH (22, operators), the two jumpbox ports and ICMP, over IPv4 and IPv6. Stateful, so replies to the VM's own outbound traffic (Secret Manager, GHCR, the `mcp` services) still get in:
+5. Create a security group that drops every inbound packet except SSH (22, operators), the two jumpbox ports, HTTPS (443, the WebSocket bridge) and ICMP, over IPv4 and IPv6. Stateful, so replies to the VM's own outbound traffic (Secret Manager, GHCR, the `mcp` services) still get in:
 
    ```sh
    sg=$(scw instance security-group create name=riscv-runner-jumpbox project-id="$P" zone="$Z" \
        inbound-default-policy=drop outbound-default-policy=accept stateful=true -o json | jq -r .security_group.id)
    for range in 0.0.0.0/0 ::/0; do
-       for port in 22 2022 2222; do
+       for port in 22 2022 2222 443; do
            scw instance security-group create-rule security-group-id="$sg" zone="$Z" protocol=TCP \
                direction=inbound action=accept ip-range="$range" dest-port-from="$port" dest-port-to="$port"
        done
@@ -102,6 +102,10 @@ The service runs `jumpbox:prod`. The unit sets `AutoUpdate=registry`, and cloud-
 - Change a token, the host key or the API key: follow [Operations: Secrets](https://riscv-runners.riseproject.dev/docs/operations/secrets). The jumpbox reads every enabled version of each secret when it starts, so a change takes effect at `systemctl restart jumpbox`.
 - To change host keys without breaking pinned `known_hosts`, keep the old and the new key enabled in the host-keys secret, and both in `MCP_JB_HOST_KEYS`, until every machine allocated with the old key has ended. The jumpbox serves the oldest enabled key.
 - cloud-init runs only on first boot. To change the configuration, edit the files on the VM, or recreate the server from the updated `cloud-init.yaml`.
+
+## WebSocket bridge
+
+A second container on the same VM, `wsbridge.service`, serves `wss://<host>/ssh/prod` and `wss://<host>/ssh/staging` on port 443 and forwards each WebSocket to the matching jumpbox port on localhost. One bridge serves both stages. It keeps its ACME certificate in the `wsbridge-certs` volume and holds one capability, `CAP_NET_BIND_SERVICE`, to bind port 443.
 
 ## Container hardening
 

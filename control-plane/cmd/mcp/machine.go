@@ -32,15 +32,16 @@ type Machine struct {
 
 // Connection is returned once, by allocate, and is never retrievable later.
 type Connection struct {
-	User        string `json:"user"`
-	Host        string `json:"host"`
-	Jumpbox     string `json:"jumpbox"`
-	JumpboxPort int    `json:"jumpbox_port"`
-	PrivateKey  string `json:"private_key"`
-	PublicKey   string `json:"public_key"`
-	KnownHosts  string `json:"known_hosts"`
-	SSHConfig   string `json:"ssh_config"`
-	Instruction string `json:"instructions"`
+	User               string `json:"user"`
+	Host               string `json:"host"`
+	Jumpbox            string `json:"jumpbox"`
+	JumpboxPort        int    `json:"jumpbox_port"`
+	PrivateKey         string `json:"private_key"`
+	PublicKey          string `json:"public_key"`
+	KnownHosts         string `json:"known_hosts"`
+	SSHConfig          string `json:"ssh_config"`
+	SSHConfigWebSocket string `json:"ssh_config_websocket"`
+	Instruction        string `json:"instructions"`
 }
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -96,26 +97,36 @@ func buildConnection(cfg Config, podName string, agent keyPair, hostKey string) 
 	if cfg.JBPort != 22 {
 		portFlag = " -p " + strconv.Itoa(cfg.JBPort)
 	}
-	sshConfig := fmt.Sprintf(`Host %[1]s
+	sshConfig := func(jumpOpts string) string {
+		return fmt.Sprintf(`Host %[1]s
   User %[2]s
   IdentityFile %[3]s
   IdentitiesOnly yes
   UserKnownHostsFile %[4]s
   StrictHostKeyChecking yes
   ServerAliveInterval 60
-  ProxyCommand ssh -i %[3]s -o IdentitiesOnly=yes -o UserKnownHostsFile=%[4]s -o StrictHostKeyChecking=yes%[5]s -W %%h:%%p jump@%[6]s
-`, podName, podLoginUser, keyFile, knownHostsFile, portFlag, cfg.JBHost)
+  ProxyCommand ssh -i %[3]s -o IdentitiesOnly=yes -o UserKnownHostsFile=%[4]s -o StrictHostKeyChecking=yes%[5]s%[6]s -W %%h:%%p jump@%[7]s
+`, podName, podLoginUser, keyFile, knownHostsFile, portFlag, jumpOpts, cfg.JBHost)
+	}
+	instruction := fmt.Sprintf("Write private_key to %[1]s (0600), append known_hosts to %[2]s, "+
+		"add ssh_config to ~/.ssh/config, then: ssh %[3]s", keyFile, knownHostsFile, podName)
+
+	// The jump hop keeps its host name and port, so the same known_hosts
+	// line pins the jumpbox whichever way its bytes travel.
+	sshConfigWS := sshConfig(fmt.Sprintf(" -o 'ProxyCommand=websocat --binary - %s'", cfg.JBWSURL()))
+	instruction += ". If the jumpbox port is unreachable (network that only lets HTTPS out), " +
+		"install websocat and use ssh_config_websocket in place of ssh_config"
 
 	return Connection{
-		User:        podLoginUser,
-		Host:        podName,
-		Jumpbox:     cfg.JBHost,
-		JumpboxPort: cfg.JBPort,
-		PrivateKey:  string(agent.PrivatePEM),
-		PublicKey:   agent.Authorized,
-		KnownHosts:  kh.String(),
-		SSHConfig:   sshConfig,
-		Instruction: fmt.Sprintf("Write private_key to %[1]s (0600), append known_hosts to %[2]s, "+
-			"add ssh_config to ~/.ssh/config, then: ssh %[3]s", keyFile, knownHostsFile, podName),
+		User:               podLoginUser,
+		Host:               podName,
+		Jumpbox:            cfg.JBHost,
+		JumpboxPort:        cfg.JBPort,
+		PrivateKey:         string(agent.PrivatePEM),
+		PublicKey:          agent.Authorized,
+		KnownHosts:         kh.String(),
+		SSHConfig:          sshConfig(""),
+		SSHConfigWebSocket: sshConfigWS,
+		Instruction:        instruction,
 	}
 }

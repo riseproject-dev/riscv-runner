@@ -118,6 +118,7 @@ custom:
         POSTGRES_URL_SECRET_ID: ${self:custom.secret-ids.postgres-url}
         MCP_JB_HOST_KEYS: ${env:MCP_JB_HOST_KEYS}
         MCP_JB_ADDR: ${env:MCP_JB_ADDR}
+        MCP_JB_PORT: ${env:MCP_JB_PORT}
         MCP_PUBLIC_URL: ${env:MCP_PUBLIC_URL}
         MCP_SSH_KEY_TYPE: "rsa-4096"
         MCP_GITHUB_CLIENT_ID: ${env:MCP_GITHUB_CLIENT_ID}

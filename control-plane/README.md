@@ -121,7 +121,8 @@ Hardcoded CI constants (App IDs, timeouts, `EntityConfigs` overrides) live in [`
 | `MCP_GITHUB_CLIENT_ID` | yes | Client ID of the GitHub App users sign in with |
 | `MCP_GITHUB_CLIENT_SECRET` | yes | Its client secret, read as a secret (see above) |
 | `MCP_GITHUB_PRIVATE_KEY` | yes | A private key of the same App (PEM), read as a secret. `mcp` uses it to ask GitHub where the App is installed |
-| `MCP_JB_ADDR` | no | Jumpbox `host:port` (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2022` in prod, `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud:2222` in staging) |
+| `MCP_JB_ADDR` | no | Jumpbox host name, without port (default `347b1616-6284-463c-a350-d4525a71a792.pub.instances.scw.cloud`). Agents also reach the jumpbox over a WebSocket at `wss://<MCP_JB_ADDR>/ssh/<stage>`, which `allocate` returns as `ssh_config_websocket` |
+| `MCP_JB_PORT` | no | Jumpbox SSH port (default `2022` in prod, `2222` in staging) |
 | `MCP_SSH_KEY_TYPE` | no | Key type for new machines: `rsa-<bits>`, 2048 to 8192 (default `rsa-4096`) |
 | `MCP_RUNNER_IMAGE` | no | MCP pod image (default `ghcr.io/riseproject-dev/riscv-runner/mcp/ubuntu-24.04:{prod,staging}`) |
 
@@ -173,7 +174,9 @@ What `mcp` logs at `INFO` (filter on `msg`, or on `machine.pod_name` to follow o
 
 `JUMPBOX_HOST_KEYS_PEM_FILE` name files to read instead; set only one of each pair. The VM deployment uses them to read systemd credentials.
 
-`TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
+`cmd/wsbridge` lets agents reach the jumpbox from networks that only let HTTPS out. It runs in its own container next to the jumpbox, serves `wss://<MCP_JB_ADDR>/ssh/<stage>` on port 443, and forwards each WebSocket byte for byte to that stage's SSH port on localhost. The jumpbox sees an ordinary SSH connection, so keys, tunnels and revocation work the same way. Pods do not use it. The bridge authenticates nobody: it only caps open connections, at 1024 in total and 32 per client address. It gets its certificate for the `MCP_JB_ADDR` default over ACME (TLS-ALPN-01), and takes no configuration. The jumpbox's own per-IP rate limit and logs see bridged connections as coming from localhost.
+
+`TestOpenSSHInterop` in `cmd/jumpbox` drives the system `ssh` client through the jumpbox and is skipped when OpenSSH is not installed. `TestWebsocatClient` in `cmd/wsbridge` sends data through the bridge with `websocat` and is skipped without it. Set `JUMPBOX_TEST_LOGS=1` to see the jumpbox logs in tests.
 
 `TestMCPDB_Postgres` in `internal/mcp_test.go` runs the MCP queries against a real PostgreSQL when `TEST_POSTGRES_URL` points at a database with the `staging` and `mcp-staging` DDL applied; it is skipped otherwise. `TestDashboardDB_Postgres` does the same for the dashboard queries. It empties `staging.jobs` and `staging.workers`: use a throwaway database.
 

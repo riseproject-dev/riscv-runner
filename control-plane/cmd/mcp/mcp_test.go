@@ -644,11 +644,13 @@ func TestLoadConfig(t *testing.T) {
 	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil || cfg.JBAddr() != internal.MCPJumpboxHost+":2222" {
 		t.Errorf("staging JB addr = %q, %v", cfg.JBAddr(), err)
 	}
-	env["MCP_JB_ADDR"] = "jb.example:2222"
-	if cfg, err := LoadConfig(func(k string) string { return env[k] }); err != nil || cfg.JBAddr() != "jb.example:2222" {
-		t.Errorf("explicit JB addr = %q, %v", cfg.JBAddr(), err)
+	env["MCP_JB_ADDR"], env["MCP_JB_PORT"] = "jb.example", "2200"
+	cfg, err = LoadConfig(func(k string) string { return env[k] })
+	if err != nil || cfg.JBAddr() != "jb.example:2200" || cfg.JBWSURL() != "wss://jb.example/ssh/staging" {
+		t.Errorf("explicit JB addr = %q, %q, %v", cfg.JBAddr(), cfg.JBWSURL(), err)
 	}
 	delete(env, "MCP_JB_ADDR")
+	delete(env, "MCP_JB_PORT")
 	env["PROD"] = "true"
 
 	if cfg.GitHubClientID != "Iv23x" || cfg.GitHubClientSecret != "s3cret" || len(cfg.OAuthRedirectURIs) == 0 {
@@ -668,7 +670,8 @@ func TestLoadConfig(t *testing.T) {
 	for k, v := range map[string]string{
 		"MCP_SSH_KEY_TYPE":       "dsa",
 		"MCP_JB_HOST_KEYS":       "not a key",
-		"MCP_JB_ADDR":            "nohostport",
+		"MCP_JB_ADDR":            "jb.example:2022",
+		"MCP_JB_PORT":            "0",
 		"MCP_PUBLIC_URL":         "http://as.example",
 		"MCP_GITHUB_PRIVATE_KEY": "not a key",
 	} {
@@ -750,5 +753,21 @@ func TestBuildConnection_NonDefaultPort(t *testing.T) {
 `
 	if c.SSHConfig != want {
 		t.Errorf("ssh_config:\n%s\nwant:\n%s", c.SSHConfig, want)
+	}
+}
+
+func TestBuildConnection_WebSocket(t *testing.T) {
+	kp, err := newKeyPair("rsa-2048")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{JBHost: "jb.example", JBPort: 2222}
+	c := buildConnection(cfg, "riscv-runner-mcp-abcdefghi", kp, "ssh-rsa BBBB")
+	want := " -p 2222 -o 'ProxyCommand=websocat --binary - wss://jb.example/ssh/staging' -W %h:%p jump@jb.example\n"
+	if !strings.HasSuffix(c.SSHConfigWebSocket, want) {
+		t.Errorf("ssh_config_websocket %q", c.SSHConfigWebSocket)
+	}
+	if strings.Contains(c.SSHConfig, "websocat") || !strings.Contains(c.Instruction, "ssh_config_websocket") {
+		t.Errorf("ssh_config %q, instructions %q", c.SSHConfig, c.Instruction)
 	}
 }
